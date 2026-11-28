@@ -273,6 +273,9 @@
     var tagFields = uploadForm.querySelector('[data-tag-fields]');
     var multiHint = uploadForm.querySelector('[data-multi-hint]');
     var submitButton = uploadForm.querySelector('[data-upload-submit]');
+    var submitLabel = uploadForm.querySelector('[data-upload-submit-label]');
+    var submitSpinner = uploadForm.querySelector('[data-upload-spinner]');
+    var submitIcon = uploadForm.querySelector('[data-upload-submit-icon]');
     var csrfInput = uploadForm.querySelector('input[name="_csrf"]');
     var selectionPanel = uploadForm.querySelector('[data-upload-selection]');
     var selectionTitle = uploadForm.querySelector('[data-upload-selection-title]');
@@ -334,6 +337,15 @@
       var multiple = pendingItems().length > 1;
       if (tagFields) tagFields.disabled = uploading || multiple;
       if (multiHint) multiHint.hidden = !multiple;
+    }
+
+    function setSubmitBusy(busy, label) {
+      if (submitButton) {
+        submitButton.setAttribute('aria-busy', String(busy));
+      }
+      if (submitSpinner) submitSpinner.hidden = !busy;
+      if (submitIcon) submitIcon.hidden = busy;
+      if (submitLabel) submitLabel.textContent = label || (busy ? 'Uploading…' : 'Add to crate');
     }
 
     function resultSummary() {
@@ -659,6 +671,7 @@
 
     async function runUploads(items) {
       uploading = true;
+      setSubmitBusy(true, 'Uploading 1 of ' + items.length + '…');
       if (selectionNote) selectionNote.hidden = true;
       items.forEach(function (item) {
         item.status = 'uploading';
@@ -686,6 +699,7 @@
           if (selectionSummary) {
             selectionSummary.textContent = 'Uploading ' + (index + 1) + ' of ' + items.length;
           }
+          setSubmitBusy(true, 'Uploading ' + (index + 1) + ' of ' + items.length + '…');
 
           var result = await uploadOne(item, singleFile);
           item.processing = false;
@@ -704,6 +718,7 @@
         }
       } finally {
         uploading = false;
+        setSubmitBusy(false);
         fileInput.disabled = false;
         selectionItems.forEach(applyItemState);
         syncSelectionState();

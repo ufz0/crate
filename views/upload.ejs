@@ -76,8 +76,9 @@
   <div class="form-actions">
     <a class="button button--ghost" href="/">Cancel</a>
     <button class="button button--primary" type="submit" data-upload-submit>
-      <%- include('partials/icons', { name: 'plus' }) %>
-      Add to crate
+      <span class="button-icon" data-upload-submit-icon><%- include('partials/icons', { name: 'plus' }) %></span>
+      <span class="button-spinner" data-upload-spinner aria-hidden="true" hidden></span>
+      <span data-upload-submit-label>Add to crate</span>
     </button>
   </div>
 </form>

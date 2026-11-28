@@ -253,6 +253,32 @@ select {
   opacity: 0.82;
 }
 
+.button-icon {
+  display: inline-flex;
+  align-items: center;
+}
+
+.button-spinner {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: button-spin 0.7s linear infinite;
+}
+
+.button[aria-busy="true"]:disabled {
+  cursor: progress;
+  opacity: 1;
+}
+
+@keyframes button-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .icon-button {
   display: inline-flex;
   align-items: center;

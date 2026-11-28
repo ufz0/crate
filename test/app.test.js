@@ -283,7 +283,10 @@ test('upload page is public and account routes are gone', async () => {
   assert.match(upload.html, /name="uploader_name"/);
   assert.match(upload.html, /name="audio"[^>]*multiple/);
   assert.match(upload.html, /data-upload-form/);
-  assert.match(upload.html, /data-upload-queue/);
+  assert.match(upload.html, /data-upload-selection-list/);
+  assert.match(upload.html, /data-upload-spinner/);
+  assert.match(upload.html, /data-upload-submit-label/);
+  assert.doesNotMatch(upload.html, /data-upload-queue/);
   assert.doesNotMatch(upload.html, /type="password"/);
   assert.doesNotMatch(upload.html, /href="\/login"/);
 
