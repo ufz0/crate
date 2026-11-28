@@ -278,6 +278,13 @@
     var queueClose = uploadQueue.querySelector('[data-upload-close]');
     var submitButton = uploadForm.querySelector('[data-upload-submit]');
     var csrfInput = uploadForm.querySelector('input[name="_csrf"]');
+    var selectionPanel = uploadForm.querySelector('[data-upload-selection]');
+    var selectionList = uploadForm.querySelector('[data-upload-selection-list]');
+    var selectionSummary = uploadForm.querySelector('[data-upload-selection-summary]');
+    var selectionNote = uploadForm.querySelector('[data-upload-selection-note]');
+    var selectionClear = uploadForm.querySelector('[data-upload-clear]');
+    var pendingFiles = [];
+    var syncingInput = false;
     var maxFiles = Math.max(
       1,
       Number.parseInt(uploadForm.getAttribute('data-max-files'), 10) || 1,
@@ -295,60 +302,139 @@
       return (amount >= 100 ? Math.round(amount) : amount.toFixed(1)) + ' ' + units[unit];
     }
 
-    function fileListFrom(files) {
-      var limited = Array.prototype.slice.call(files || []).slice(0, maxFiles);
+    function fileKey(file) {
+      return file.name + '\u0000' + file.size + '\u0000' + file.lastModified;
+    }
+
+    function setInputFiles(files) {
+      // Keep the real file input in sync so native form validation and no-JS
+      // fallbacks still see the complete selection.
       if (typeof DataTransfer === 'function') {
         try {
           var transfer = new DataTransfer();
-          limited.forEach(function (file) {
+          files.forEach(function (file) {
             transfer.items.add(file);
           });
-          return transfer.files;
+          syncingInput = true;
+          fileInput.files = transfer.files;
         } catch (error) {
-          // Fall through to the browser's own file list.
+          // pendingFiles remains the source of truth for AJAX uploads.
+        } finally {
+          syncingInput = false;
         }
       }
-      return null;
-    }
-
-    function selectedFiles() {
-      return Array.prototype.slice.call(fileInput.files || []).slice(0, maxFiles);
+      fileInput.required = files.length === 0;
     }
 
     function updateTagFields() {
-      var multiple = selectedFiles().length > 1;
+      var multiple = pendingFiles.length > 1;
       if (tagFields) tagFields.disabled = multiple;
       if (multiHint) multiHint.hidden = !multiple;
     }
 
-    function showSelection() {
-      var files = selectedFiles();
+    function refreshSelection() {
+      var files = pendingFiles;
+      var total = files.reduce(function (sum, file) {
+        return sum + file.size;
+      }, 0);
+
       if (fileLabel) {
         if (files.length === 0) {
           fileLabel.textContent = 'No files chosen';
         } else if (files.length === 1) {
           fileLabel.textContent = files[0].name + ', ' + formatSize(files[0].size);
         } else {
-          var total = files.reduce(function (sum, file) {
-            return sum + file.size;
-          }, 0);
           fileLabel.textContent = files.length + ' files selected, ' + formatSize(total);
         }
       }
       if (dropzone) dropzone.classList.toggle('has-file', files.length > 0);
       updateTagFields();
-    }
 
-    function normalizeSelection() {
-      var files = Array.prototype.slice.call(fileInput.files || []);
-      if (files.length > maxFiles) {
-        var limited = fileListFrom(files);
-        if (limited) fileInput.files = limited;
+      if (selectionPanel) selectionPanel.hidden = files.length === 0;
+      if (selectionSummary) {
+        selectionSummary.textContent =
+          files.length === 0
+            ? ''
+            : files.length + ' of ' + maxFiles + ' files, ' + formatSize(total);
       }
-      showSelection();
+
+      if (selectionList) {
+        selectionList.textContent = '';
+        var fragment = document.createDocumentFragment();
+        files.forEach(function (file) {
+          var key = fileKey(file);
+          var item = document.createElement('li');
+          item.className = 'upload-selection-item';
+
+          var details = document.createElement('div');
+          details.className = 'upload-selection-file';
+          var name = document.createElement('span');
+          name.className = 'upload-selection-name';
+          name.textContent = file.name;
+          var size = document.createElement('span');
+          size.className = 'upload-selection-size';
+          size.textContent = formatSize(file.size);
+          details.appendChild(name);
+          details.appendChild(size);
+
+          var remove = document.createElement('button');
+          remove.type = 'button';
+          remove.className = 'upload-selection-remove';
+          remove.textContent = 'Remove';
+          remove.setAttribute('aria-label', 'Remove ' + file.name + ' from the upload selection');
+          remove.addEventListener('click', function () {
+            pendingFiles = pendingFiles.filter(function (candidate) {
+              return fileKey(candidate) !== key;
+            });
+            if (selectionNote) selectionNote.hidden = true;
+            refreshSelection();
+          });
+
+          item.appendChild(details);
+          item.appendChild(remove);
+          fragment.appendChild(item);
+        });
+        selectionList.appendChild(fragment);
+      }
+
+      setInputFiles(files);
     }
 
-    fileInput.addEventListener('change', normalizeSelection);
+    function addFiles(files) {
+      if (!files || !files.length || fileInput.disabled) return;
+      var skipped = 0;
+      Array.prototype.slice.call(files).forEach(function (file) {
+        if (pendingFiles.length >= maxFiles) {
+          skipped += 1;
+          return;
+        }
+        var key = fileKey(file);
+        var exists = pendingFiles.some(function (candidate) {
+          return fileKey(candidate) === key;
+        });
+        if (!exists) pendingFiles.push(file);
+      });
+
+      if (selectionNote) {
+        if (skipped > 0) {
+          selectionNote.textContent =
+            'Only ' +
+            maxFiles +
+            ' files can be added at once. ' +
+            skipped +
+            (skipped === 1 ? ' extra file was skipped.' : ' extra files were skipped.');
+          selectionNote.hidden = false;
+        } else {
+          selectionNote.hidden = true;
+        }
+      }
+      refreshSelection();
+    }
+
+    fileInput.addEventListener('change', function () {
+      if (syncingInput) return;
+      addFiles(Array.prototype.slice.call(fileInput.files || []));
+    });
 
     if (dropzone) {
       ['dragenter', 'dragover'].forEach(function (eventName) {
@@ -365,13 +451,20 @@
       });
       dropzone.addEventListener('drop', function (event) {
         var dropped = event.dataTransfer && event.dataTransfer.files;
-        if (!dropped || !dropped.length) return;
-        var limited = fileListFrom(dropped);
-        if (!limited) return;
-        fileInput.files = limited;
-        showSelection();
+        if (!dropped || !dropped.length || fileInput.disabled) return;
+        addFiles(dropped);
       });
     }
+
+    if (selectionClear) {
+      selectionClear.addEventListener('click', function () {
+        pendingFiles = [];
+        if (selectionNote) selectionNote.hidden = true;
+        refreshSelection();
+      });
+    }
+
+    refreshSelection();
 
     function createQueueRow(file) {
       var item = document.createElement('li');
@@ -497,6 +590,12 @@
         uploadQueue.scrollIntoView({ block: 'nearest' });
       }
       if (queueClose) queueClose.hidden = true;
+
+      // The progress panel takes over from the pre-upload selection list.
+      pendingFiles = [];
+      if (selectionNote) selectionNote.hidden = true;
+      refreshSelection();
+
       if (submitButton) submitButton.disabled = true;
       fileInput.disabled = true;
 
@@ -543,8 +642,8 @@
 
       if (submitButton) submitButton.disabled = false;
       fileInput.disabled = false;
-      fileInput.value = '';
-      showSelection();
+      pendingFiles = [];
+      refreshSelection();
 
       if (queueClose) queueClose.hidden = false;
       if (queueSummary) {
@@ -561,7 +660,7 @@
     }
 
     uploadForm.addEventListener('submit', function (event) {
-      var files = selectedFiles();
+      var files = pendingFiles.slice();
       if (files.length === 0) return;
       event.preventDefault();
       if (submitButton && submitButton.disabled) return;

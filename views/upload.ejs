@@ -29,6 +29,18 @@
     </label>
   </div>
 
+  <section class="upload-selection" data-upload-selection aria-labelledby="upload-selection-title" hidden>
+    <div class="upload-selection-head">
+      <div>
+        <h3 id="upload-selection-title">Selected for upload</h3>
+        <p class="upload-selection-summary" data-upload-selection-summary></p>
+      </div>
+      <button class="button button--ghost button--sm" type="button" data-upload-clear>Clear all</button>
+    </div>
+    <ul class="upload-selection-list" data-upload-selection-list></ul>
+    <p class="upload-selection-note" data-upload-selection-note hidden></p>
+  </section>
+
   <div class="uploader-field">
     <div class="field">
       <label for="uploader_name">Your name <span class="field-optional">(optional)</span></label>
