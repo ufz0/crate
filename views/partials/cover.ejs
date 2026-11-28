@@ -1,0 +1,7 @@
+<% if (track.cover_name) { %>
+  <img class="cover cover--<%= size %>" src="/tracks/<%= track.id %>/cover" alt="" loading="lazy" decoding="async"<%= size === 'lg' ? ' width="640" height="640"' : ' width="112" height="112"' %>>
+<% } else { %>
+  <span class="cover cover--<%= size %> cover--empty" aria-hidden="true">
+    <%- include('icons', { name: 'vinyl' }) %>
+  </span>
+<% } %>

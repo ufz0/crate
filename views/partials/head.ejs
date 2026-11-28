@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title><%= title %> · Crate</title>
+  <meta name="description" content="Crate is a shared, download-first music library. Anyone can add files; everyone can download them. No accounts.">
+  <meta name="theme-color" content="#FAF9F5" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#262624" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/theme-init.js"></script>
+</head>
+<body class="<%= typeof bodyClass !== 'undefined' ? bodyClass : '' %>">
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="mobile-header">
+    <button class="icon-button" type="button" data-drawer-open aria-controls="sidebar" aria-expanded="false" aria-label="Open navigation">
+      <%- include('icons', { name: 'menu' }) %>
+    </button>
+    <a class="brand brand--compact" href="/" aria-label="Crate home">
+      <span class="brand-mark"><%- include('icons', { name: 'mark' }) %></span>
+      <span class="brand-name">Crate</span>
+    </a>
+    <a class="icon-button" href="/upload" aria-label="Upload music" title="Upload music"><%- include('icons', { name: 'plus' }) %></a>
+  </header>
+
+  <div class="app-shell">
+    <%- include('sidebar') %>
+    <div class="drawer-backdrop" data-drawer-close aria-hidden="true"></div>
+
+    <div class="main-wrap">
+      <main id="main" class="content">

@@ -1,0 +1,6 @@
+    <% if (notice) { %>
+      <div class="notice notice--<%= notice.kind %>" role="status">
+        <%- include('icons', { name: notice.kind === 'success' ? 'check' : 'info' }) %>
+        <span><%= notice.text %></span>
+      </div>
+    <% } %>

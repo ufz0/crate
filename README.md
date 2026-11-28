@@ -1,0 +1,131 @@
+# Crate
+
+Crate is a small, self-hosted music library built for **downloading**, not streaming. There are no accounts, no sign-in and no permission system: anyone can upload a file and anyone can download one.
+
+## What it does
+
+- A public library with search, sorting, pagination and download counts.
+- Public uploads for MP3, FLAC, WAV, OGG, Opus, M4A, AAC, AIFF and WMA files.
+- Reads title, artist, album, genre, year, duration and embedded cover art from tags.
+- Optional display name per upload for attribution. It creates no account and is shown as "Anonymous" when empty.
+- Serves the **original file as an attachment** with the correct name and MIME type. There is no player and no range/streaming support.
+- Light and dark themes, keyboard-friendly UI, mobile navigation.
+- SQLite database plus flat-file storage in one data directory.
+
+There is no login, registration, user table, session, password, role, admin area or approval step. The only state-changing form is an upload, and it is protected by a CSRF token.
+
+### No delete button
+
+Because there are no accounts, there is no owner who could safely delete a file. Crate deliberately has no delete endpoint. To remove a track, delete it from the Docker volume (or use the SQLite database directly). Files that are uploaded are public to download.
+
+## Run it with Docker
+
+Requirements: Docker with Compose v2.
+
+```sh
+docker compose up --build -d
+```
+
+Open <http://localhost:3000> and start adding music.
+
+Useful commands:
+
+```sh
+docker compose logs -f crate     # follow logs
+docker compose ps                # health and port status
+docker compose down              # stop, keep data
+docker compose down -v           # stop and delete the music volume
+```
+
+Music files, cover art and the database live in the named `crate-data` volume mounted at `/data`. Back it up with:
+
+```sh
+docker run --rm -v crate_crate-data:/data -v "$PWD":/backup alpine \
+  tar czf /backup/crate-backup.tar.gz -C /data .
+```
+
+The container runs as the unprivileged `node` user with a read-only root filesystem; only `/data` and a small `/tmp` tmpfs are writable.
+
+## Configuration
+
+All settings are optional environment variables. Put them in a `.env` file next to `compose.yml` or export them before `docker compose up`.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `APP_PORT` | `3000` | Host port published by Compose. |
+| `MAX_UPLOAD_MB` | `250` | Maximum size of one uploaded file, in MB. |
+| `PAGE_SIZE` | `12` | Tracks per library page. |
+| `COOKIE_SECURE` | `0` | Set to `1` when the site is served over HTTPS so the CSRF cookie gets the `Secure` flag. |
+
+If you expose Crate to the internet, put it behind HTTPS (Caddy, nginx, Traefik) and set `COOKIE_SECURE=1`.
+
+## Local development
+
+Node.js 22 or newer is required (the container uses Node 24).
+
+```sh
+npm install
+npm start
+```
+
+The app uses `./data` by default. To keep development data somewhere else:
+
+```sh
+DATA_DIR=/tmp/crate-dev PORT=3000 npm start
+```
+
+Run the integration suite (spins up the real HTTP app against a temporary data directory):
+
+```sh
+npm test
+```
+
+The tests cover anonymous upload, CSRF, upload validation, metadata and cover extraction, download integrity and attachment headers, search, pagination, duplicate detection, escaping and filename safety, the absence of account routes/tables, and migration from the old account-based database.
+
+## Routes
+
+| Route | Description |
+| --- | --- |
+| `GET /` | Library with search, sort and pagination. |
+| `GET /tracks/:id` | Track details and download button. |
+| `GET /tracks/:id/download` | Original file as `Content-Disposition: attachment`. |
+| `GET /tracks/:id/cover` | Embedded cover art, if present. |
+| `GET /upload`, `POST /upload` | Add an audio file. No account needed. |
+| `GET /healthz` | Container health check. |
+
+`GET /login`, `GET /register`, `GET /account` and `POST /logout` do not exist.
+
+## How it is built
+
+- **Express 5** with server-rendered **EJS** pages; no client framework.
+- **better-sqlite3** in WAL mode for track metadata only.
+- **multer** writes uploads to a temporary directory, then the server validates the file signature, extracts tags with **music-metadata**, hashes the bytes for deduplication and moves the file into place.
+- CSRF double-submit tokens on the upload form, HttpOnly + SameSite cookie, a strict Content-Security-Policy, `nosniff` and no inline scripts or styles.
+- Uploaded files are never executed or served inline; downloads are forced through `Content-Disposition: attachment` with `X-Content-Type-Options: nosniff`.
+
+### Data layout
+
+```
+/data
+├── crate.db          SQLite database (WAL files alongside it)
+├── uploads/          original audio files with random names
+├── covers/           extracted cover art
+└── tmp/              short-lived upload staging
+```
+
+Deleting the volume removes every file. Identical files are detected by SHA-256 and link back to the existing track instead of being stored twice.
+
+### Upgrading from the account-based version
+
+Crate v2 migrates an existing v1 database automatically on startup:
+
+- tracks are preserved, including IDs, download counts and stored files;
+- the old username becomes the track's display name (`uploader_name`);
+- the `users` and `sessions` tables are dropped.
+
+## Known limitations
+
+- No delete endpoint or moderation UI; remove files from the data volume.
+- Every file is public to download; do not use this for private material.
+- Upload size and disk space are bounded only by configuration and the host.
+- Files are served from local disk, so run a single app instance against one volume.

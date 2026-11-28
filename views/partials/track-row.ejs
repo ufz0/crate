@@ -1,0 +1,23 @@
+<li class="track-row">
+  <div class="track-main">
+    <a class="track-cover-link" href="/tracks/<%= track.id %>" tabindex="-1" aria-hidden="true">
+      <%- include('cover', { track, size: 'sm' }) %>
+    </a>
+    <div class="track-text">
+      <a class="track-title" href="/tracks/<%= track.id %>"><%= track.title %></a>
+      <span class="track-artist"><%= track.artist %></span>
+    </div>
+  </div>
+  <div class="track-album"><%= track.album || '—' %></div>
+  <div class="track-file">
+    <span class="format-badge"><%= track.original_name.split('.').pop().slice(0, 5).toUpperCase() %></span>
+    <span><%= formatBytes(track.size_bytes) %></span>
+  </div>
+  <div class="track-downloads"><%= formatNumber(track.download_count) %></div>
+  <div class="track-action">
+    <a class="button button--secondary button--sm" href="/tracks/<%= track.id %>/download" aria-label="Download <%= track.title %>">
+      <%- include('icons', { name: 'download' }) %>
+      <span class="download-label">Download</span>
+    </a>
+  </div>
+</li>

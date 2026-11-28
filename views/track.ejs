@@ -1,0 +1,58 @@
+<%- include('partials/head', { title: track.title, bodyClass: '' }) %>
+
+<a class="back-link" href="/">
+  <%- include('partials/icons', { name: 'back' }) %>
+  Back to library
+</a>
+
+<%- include('partials/notice') %>
+
+<article class="track-detail">
+  <div class="detail-cover-wrap">
+    <%- include('partials/cover', { track, size: 'lg' }) %>
+  </div>
+
+  <div class="detail-body">
+    <p class="detail-kicker">Shared by <%= uploaderName %> on <%= formatDate(track.created_at) %></p>
+    <h1 class="detail-title"><%= track.title %></h1>
+    <p class="detail-artist"><%= track.artist %></p>
+
+    <div class="detail-actions">
+      <a class="button button--primary button--lg" href="/tracks/<%= track.id %>/download">
+        <%- include('partials/icons', { name: 'download' }) %>
+        Download file
+        <span class="button-note"><%= formatBytes(track.size_bytes) %></span>
+      </a>
+    </div>
+    <p class="detail-note">This is a download, not a stream. The original file is sent to your device. No account needed.</p>
+
+    <dl class="meta-table">
+      <% if (track.album) { %>
+        <div class="meta-row"><dt>Album</dt><dd><%= track.album %></dd></div>
+      <% } %>
+      <% if (track.genre) { %>
+        <div class="meta-row"><dt>Genre</dt><dd><%= track.genre %></dd></div>
+      <% } %>
+      <% if (track.release_year) { %>
+        <div class="meta-row"><dt>Released</dt><dd><%= track.release_year %></dd></div>
+      <% } %>
+      <% if (track.duration_sec) { %>
+        <div class="meta-row"><dt>Length</dt><dd><%= formatDuration(track.duration_sec) %></dd></div>
+      <% } %>
+      <div class="meta-row">
+        <dt>File</dt>
+        <dd class="meta-file">
+          <span class="format-badge"><%= track.original_name.split('.').pop().slice(0, 5).toUpperCase() %></span>
+          <span class="muted"><%= track.mime_type %></span>
+        </dd>
+      </div>
+      <div class="meta-row"><dt>Size</dt><dd><%= formatBytes(track.size_bytes) %></dd></div>
+      <div class="meta-row"><dt>Downloads</dt><dd><%= formatNumber(track.download_count) %></dd></div>
+      <div class="meta-row"><dt>Uploaded by</dt><dd><%= uploaderName %></dd></div>
+      <div class="meta-row"><dt>Added</dt><dd><%= formatDate(track.created_at, { withTime: true }) %></dd></div>
+      <div class="meta-row"><dt>Checksum</dt><dd class="mono" title="<%= track.sha256 %>"><%= track.sha256.slice(0, 16) %>…</dd></div>
+    </dl>
+  </div>
+</article>
+
+<%- include('partials/foot') %>

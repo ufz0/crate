@@ -1,0 +1,153 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import express from 'express';
+import { loadConfig, prepareStorage } from './config.js';
+import { openDatabase } from './db.js';
+import { createTracksRouter } from './routes/tracks.js';
+import { ensureCsrfCookie, parseCookies } from './security.js';
+import { formatBytes, formatDate, formatDuration, formatNumber } from './format.js';
+
+const NOTICES = {
+  uploaded: { kind: 'success', text: 'The file is in the crate.' },
+  'already-here': { kind: 'info', text: 'That exact file was already in the crate.' },
+};
+
+function removeStaleTempFiles(dir) {
+  try {
+    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const fullPath = path.join(dir, entry.name);
+      try {
+        if (fs.statSync(fullPath).mtimeMs < cutoff) fs.rmSync(fullPath, { force: true });
+      } catch {
+        // ignore individual stale files
+      }
+    }
+  } catch {
+    // temp cleanup is best effort
+  }
+}
+
+export function createApp(overrides = {}) {
+  const config = loadConfig(overrides);
+  prepareStorage(config);
+  removeStaleTempFiles(config.tmpDir);
+  const db = openDatabase(config);
+
+  const app = express();
+  app.disable('x-powered-by');
+  app.set('view engine', 'ejs');
+  app.set('views', path.join(config.projectRoot, 'views'));
+
+  app.locals.secureCookies = config.secureCookies;
+  app.locals.appName = 'Crate';
+  app.locals.maxUploadMb = Math.max(1, Math.round(config.maxUploadBytes / 1024 / 1024));
+
+  app.use((req, res, next) => {
+    res.set({
+      'Content-Security-Policy':
+        "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; " +
+        "form-action 'self'; img-src 'self' data:; media-src 'none'; " +
+        "style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'self'",
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'Referrer-Policy': 'strict-origin-when-cross-origin',
+      'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()',
+    });
+    if (config.secureCookies) {
+      res.set('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
+    }
+    next();
+  });
+
+  app.use(
+    express.static(path.join(config.projectRoot, 'public'), {
+      maxAge: config.env === 'production' ? '1h' : 0,
+      etag: true,
+      index: false,
+    }),
+  );
+
+  app.use(express.urlencoded({ extended: false, limit: '64kb' }));
+
+  app.use((req, res, next) => {
+    req.cookies = parseCookies(req.headers.cookie);
+    res.locals.csrfToken = ensureCsrfCookie(req, res);
+    res.locals.currentPath = req.path;
+    res.locals.notice = Object.hasOwn(NOTICES, req.query.notice)
+      ? NOTICES[req.query.notice]
+      : null;
+    res.locals.formatBytes = formatBytes;
+    res.locals.formatDuration = formatDuration;
+    res.locals.formatDate = formatDate;
+    res.locals.formatNumber = formatNumber;
+    next();
+  });
+
+  app.get('/healthz', (_req, res) => {
+    try {
+      db.prepare('SELECT 1 AS ok').get();
+      res.set('Cache-Control', 'no-store');
+      return res.json({ status: 'ok' });
+    } catch {
+      return res.status(503).json({ status: 'unavailable' });
+    }
+  });
+
+  app.use(createTracksRouter({ db, config }));
+
+  app.use((req, res) => {
+    res.status(404).render('error', {
+      title: 'Page not found',
+      status: 404,
+      message: 'There is nothing at that address.',
+      hint: 'Return to the library to keep browsing.',
+      bodyClass: '',
+    });
+  });
+
+  // eslint-disable-next-line no-unused-vars
+  app.use((error, req, res, next) => {
+    if (res.headersSent) return res.destroy();
+
+    let status = Number(error.status) || Number(error.statusCode) || 500;
+    if (!Number.isInteger(status) || status < 400 || status > 599) status = 500;
+
+    if (status >= 500) {
+      console.error(`[crate] ${req.method} ${req.originalUrl}:`, error);
+    }
+
+    let message = status >= 500 ? 'Something went wrong on our side.' : error.message;
+    let title = error.title ?? (status === 404 ? 'Page not found' : 'Something went wrong');
+    let hint = error.hint ?? null;
+
+    if (error.type === 'entity.too.large') {
+      status = 413;
+      title = 'Too much data';
+      message = 'That form was larger than expected.';
+      hint = 'Go back and try again.';
+    }
+
+    if (status === 500 && config.env === 'production') {
+      message = 'Something went wrong while handling that request. Try again in a moment.';
+    }
+
+    return res.status(status).render('error', {
+      title,
+      status,
+      message,
+      hint,
+      bodyClass: '',
+    });
+  });
+
+  return {
+    app,
+    db,
+    config,
+    close() {
+      if (db.open) db.close();
+    },
+  };
+}

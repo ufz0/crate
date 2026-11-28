@@ -1,0 +1,103 @@
+<%- include('partials/head', { title: 'Library', bodyClass: '' }) %>
+
+<section class="page-head">
+  <div class="page-head-copy">
+    <h1 class="page-title">The shared crate</h1>
+    <p class="page-lede">An open shelf of music files. No accounts, no sign-in. Add a file, or take one home.</p>
+  </div>
+  <div class="page-actions">
+    <a class="button button--primary" href="/upload">
+      <%- include('partials/icons', { name: 'upload' }) %>
+      Add music
+    </a>
+  </div>
+</section>
+
+<%- include('partials/notice') %>
+
+<div class="library-stats" aria-label="Library totals">
+  <span><strong><%= formatNumber(library.track_count) %></strong> <%= library.track_count === 1 ? 'file' : 'files' %></span>
+  <span><strong><%= formatNumber(library.total_downloads) %></strong> <%= library.total_downloads === 1 ? 'download' : 'downloads' %></span>
+  <span><strong><%= formatBytes(library.total_bytes) %></strong> of music</span>
+</div>
+
+<form class="library-tools" method="get" action="/" role="search">
+  <div class="search-field">
+    <%- include('partials/icons', { name: 'search' }) %>
+    <label class="visually-hidden" for="q">Search the library</label>
+    <input class="input" id="q" type="search" name="q" value="<%= query %>" placeholder="Search titles, artists, albums" autocomplete="off">
+  </div>
+  <div class="sort-field">
+    <label class="visually-hidden" for="sort">Sort by</label>
+    <select class="select" id="sort" name="sort" data-auto-submit>
+      <% for (const [value, label] of Object.entries(sortOptions)) { %>
+        <option value="<%= value %>"<%= sort === value ? ' selected' : '' %>><%= label %></option>
+      <% } %>
+    </select>
+  </div>
+  <button class="button button--secondary" type="submit">Search</button>
+  <% if (query) { %>
+    <a class="button button--ghost" href="/">Clear</a>
+  <% } %>
+</form>
+
+<% if (query) { %>
+  <p class="results-line">
+    <%= formatNumber(total) %> <%= total === 1 ? 'file matches' : 'files match' %> “<%= query %>”
+  </p>
+<% } %>
+
+<% if (tracks.length === 0) { %>
+  <div class="empty-state">
+    <span class="empty-mark"><%- include('partials/icons', { name: 'vinyl' }) %></span>
+    <% if (query) { %>
+      <h2>No files match that search</h2>
+      <p>Try a different title, artist or album, or browse the whole crate.</p>
+      <a class="button button--secondary" href="/">Clear search</a>
+    <% } else { %>
+      <h2>The crate is empty</h2>
+      <p>Be the first to put a file on the shelf. No account is needed, and anyone can download what you add.</p>
+      <a class="button button--primary" href="/upload">Add music</a>
+    <% } %>
+  </div>
+<% } else { %>
+  <div class="track-list-head" aria-hidden="true">
+    <span>Track</span>
+    <span>Album</span>
+    <span>File</span>
+    <span class="align-end">Downloads</span>
+    <span></span>
+  </div>
+  <ul class="track-list">
+    <% for (const track of tracks) { %>
+      <%- include('partials/track-row', { track }) %>
+    <% } %>
+  </ul>
+
+  <% if (totalPages > 1) { %>
+    <%
+      const pageLink = (number) => {
+        const params = new URLSearchParams();
+        if (query) params.set('q', query);
+        if (sort !== 'newest') params.set('sort', sort);
+        params.set('page', String(number));
+        return '/?' + params.toString();
+      };
+    %>
+    <nav class="pagination" aria-label="Library pages">
+      <% if (page > 1) { %>
+        <a class="button button--secondary button--sm" href="<%= pageLink(page - 1) %>">Previous</a>
+      <% } else { %>
+        <span></span>
+      <% } %>
+      <span class="pagination-status">Page <%= page %> of <%= totalPages %></span>
+      <% if (page < totalPages) { %>
+        <a class="button button--secondary button--sm" href="<%= pageLink(page + 1) %>">Next</a>
+      <% } else { %>
+        <span></span>
+      <% } %>
+    </nav>
+  <% } %>
+<% } %>
+
+<%- include('partials/foot') %>

@@ -1,0 +1,45 @@
+<%
+  const libraryActive = currentPath === '/' || currentPath.startsWith('/tracks/');
+  const uploadActive = currentPath === '/upload';
+%>
+<aside class="sidebar" id="sidebar" aria-label="Primary">
+  <div class="sidebar-top">
+    <a class="brand" href="/" aria-label="Crate home">
+      <span class="brand-mark"><%- include('icons', { name: 'mark' }) %></span>
+      <span class="brand-name">Crate</span>
+    </a>
+    <div class="sidebar-actions">
+      <button class="icon-button sidebar-collapse" type="button" data-sidebar-toggle aria-expanded="true" aria-label="Collapse sidebar" title="Collapse sidebar">
+        <%- include('icons', { name: 'panel' }) %>
+      </button>
+      <button class="icon-button sidebar-close" type="button" data-drawer-close aria-label="Close navigation">
+        <%- include('icons', { name: 'close' }) %>
+      </button>
+    </div>
+  </div>
+
+  <nav class="nav" aria-label="Main">
+    <a class="nav-item <%= libraryActive ? 'is-active' : '' %>" href="/"<%= libraryActive ? ' aria-current="page"' : '' %>>
+      <%- include('icons', { name: 'library' }) %>
+      <span class="nav-label">Library</span>
+    </a>
+    <a class="nav-item <%= uploadActive ? 'is-active' : '' %>" href="/upload"<%= uploadActive ? ' aria-current="page"' : '' %>>
+      <%- include('icons', { name: 'upload' }) %>
+      <span class="nav-label">Upload</span>
+    </a>
+  </nav>
+
+  <div class="sidebar-foot">
+    <a class="button button--secondary sidebar-cta" href="/upload">
+      <%- include('icons', { name: 'plus' }) %>
+      <span class="nav-label">Add music</span>
+    </a>
+
+    <button class="theme-toggle" type="button" data-theme-toggle aria-label="Change color theme" title="Change color theme">
+      <%- include('icons', { name: 'theme' }) %>
+      <span class="nav-label" data-theme-label>Change theme</span>
+    </button>
+
+    <p class="sidebar-note nav-label">No accounts. No sign-in. Anyone can add or download.</p>
+  </div>
+</aside>

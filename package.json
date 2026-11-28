@@ -1,0 +1,22 @@
+{
+  "name": "crate",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Crate - a download-first, account-free shared music library.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test test/"
+  },
+  "dependencies": {
+    "better-sqlite3": "^13.2.0",
+    "ejs": "^3.1.10",
+    "express": "^5.3.0",
+    "multer": "^2.5.0",
+    "music-metadata": "^13.0.2"
+  }
+}

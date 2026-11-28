@@ -1,0 +1,595 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
+import { createApp } from '../src/app.js';
+
+/* ------------------------------------------------------------------ */
+/* Helpers                                                             */
+/* ------------------------------------------------------------------ */
+
+function makeWav({ title, artist, album, year, frequency = 440, seconds = 1 } = {}) {
+  const sampleRate = 44100;
+  const sampleCount = sampleRate * seconds;
+  const sampleBytes = sampleCount * 2;
+
+  function chunk(id, data) {
+    const pad = data.length % 2 ? Buffer.alloc(1) : Buffer.alloc(0);
+    const header = Buffer.alloc(8);
+    header.write(id, 0, 'latin1');
+    header.writeUInt32LE(data.length, 4);
+    return Buffer.concat([header, data, pad]);
+  }
+
+  function infoField(id, value) {
+    const text = Buffer.from(`${value}\0`, 'latin1');
+    const header = Buffer.alloc(8);
+    header.write(id, 0, 'latin1');
+    header.writeUInt32LE(text.length, 4);
+    const pad = text.length % 2 ? Buffer.alloc(1) : Buffer.alloc(0);
+    return Buffer.concat([header, text, pad]);
+  }
+
+  const format = Buffer.alloc(16);
+  format.writeUInt16LE(1, 0);
+  format.writeUInt16LE(1, 2);
+  format.writeUInt32LE(sampleRate, 4);
+  format.writeUInt32LE(sampleRate * 2, 8);
+  format.writeUInt16LE(2, 12);
+  format.writeUInt16LE(16, 14);
+
+  const infoParts = [Buffer.from('INFO', 'latin1')];
+  if (title) infoParts.push(infoField('INAM', title));
+  if (artist) infoParts.push(infoField('IART', artist));
+  if (album) infoParts.push(infoField('IPRD', album));
+  if (year) infoParts.push(infoField('ICRD', String(year)));
+  const info = Buffer.concat(infoParts);
+
+  const samples = Buffer.alloc(sampleBytes);
+  for (let i = 0; i < sampleCount; i += 1) {
+    samples.writeInt16LE(
+      Math.round(Math.sin((2 * Math.PI * frequency * i) / sampleRate) * 7000),
+      i * 2,
+    );
+  }
+
+  const body = Buffer.concat([
+    Buffer.from('WAVE', 'latin1'),
+    chunk('fmt ', format),
+    chunk('LIST', info),
+    chunk('data', samples),
+  ]);
+  const riff = Buffer.alloc(8);
+  riff.write('RIFF', 0);
+  riff.writeUInt32LE(body.length, 4);
+  return Buffer.concat([riff, body]);
+}
+
+function extractCsrf(html) {
+  const match = html.match(/name="_csrf" value="([a-f0-9]{64})"/);
+  assert.ok(match, 'expected a CSRF token in the page');
+  return match[1];
+}
+
+function syncSafeInteger(value) {
+  return Buffer.from([
+    (value >> 21) & 0x7f,
+    (value >> 14) & 0x7f,
+    (value >> 7) & 0x7f,
+    value & 0x7f,
+  ]);
+}
+
+function makeMp3({ title, artist, album, year, genre, coverPng }) {
+  function frame(id, data) {
+    const header = Buffer.alloc(10);
+    header.write(id, 0, 'latin1');
+    header.writeUInt32BE(data.length, 4);
+    header.writeUInt16BE(0, 8);
+    return Buffer.concat([header, data]);
+  }
+  function textFrame(id, value) {
+    return frame(id, Buffer.concat([Buffer.from([0]), Buffer.from(value, 'latin1')]));
+  }
+  const frames = [
+    textFrame('TIT2', title),
+    textFrame('TPE1', artist),
+    textFrame('TALB', album),
+    textFrame('TYER', String(year)),
+    textFrame('TCON', genre),
+    frame(
+      'APIC',
+      Buffer.concat([
+        Buffer.from([0]),
+        Buffer.from('image/png\0', 'latin1'),
+        Buffer.from([3]),
+        Buffer.from('\0', 'latin1'),
+        coverPng,
+      ]),
+    ),
+  ];
+  const frameBytes = Buffer.concat(frames);
+  const header = Buffer.concat([
+    Buffer.from('ID3', 'latin1'),
+    Buffer.from([3, 0, 0]),
+    syncSafeInteger(frameBytes.length),
+  ]);
+  const mpegFrame = Buffer.alloc(417);
+  mpegFrame[0] = 0xff;
+  mpegFrame[1] = 0xfb;
+  mpegFrame[2] = 0x90;
+  mpegFrame[3] = 0x64;
+  return Buffer.concat([header, frameBytes, mpegFrame]);
+}
+
+const coverPng = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+);
+
+const coverMp3 = makeMp3({
+  title: 'Cover Test Song',
+  artist: 'Cover Artist',
+  album: 'Cover Album',
+  year: 2025,
+  genre: 'Ambient',
+  coverPng,
+});
+
+const taggedWav = makeWav({
+  title: 'Tagged Evening',
+  artist: 'The Testers',
+  album: 'Fixture Album',
+  year: 2024,
+  frequency: 440,
+});
+
+class Client {
+  constructor() {
+    this.cookies = new Map();
+    this.base = null;
+  }
+
+  async request(pathname, { method = 'GET', headers = {}, body } = {}) {
+    const requestHeaders = { ...headers };
+    const cookieHeader = [...this.cookies.entries()]
+      .map(([name, value]) => `${name}=${value}`)
+      .join('; ');
+    if (cookieHeader) requestHeaders.cookie = cookieHeader;
+
+    const response = await fetch(`${this.base}${pathname}`, {
+      method,
+      headers: requestHeaders,
+      body,
+      redirect: 'manual',
+    });
+
+    const setCookies =
+      typeof response.headers.getSetCookie === 'function'
+        ? response.headers.getSetCookie()
+        : [response.headers.get('set-cookie')].filter(Boolean);
+
+    for (const cookie of setCookies) {
+      const pair = cookie.split(';')[0];
+      const index = pair.indexOf('=');
+      if (index === -1) continue;
+      const name = pair.slice(0, index).trim();
+      const value = pair.slice(index + 1);
+      if (/max-age=0/i.test(cookie) && value === '') this.cookies.delete(name);
+      else this.cookies.set(name, value);
+    }
+
+    return response;
+  }
+
+  async getPage(pathname) {
+    const response = await this.request(pathname);
+    const html = await response.text();
+    return { response, html };
+  }
+
+  async csrfFrom(pathname) {
+    const { html } = await this.getPage(pathname);
+    return extractCsrf(html);
+  }
+
+  async postMultipart(pathname, fields, file) {
+    const form = new FormData();
+    for (const [name, value] of Object.entries(fields)) form.append(name, value);
+    if (file) {
+      form.append(
+        'audio',
+        new Blob([file.buffer], { type: file.type ?? 'audio/wav' }),
+        file.name,
+      );
+    }
+    return this.request(pathname, { method: 'POST', body: form });
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Fixture                                                             */
+/* ------------------------------------------------------------------ */
+
+let server;
+let bundle;
+let base;
+let tempDir;
+let visitor;
+const tracks = {};
+
+before(async () => {
+  tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'crate-test-'));
+  bundle = createApp({
+    dataDir: tempDir,
+    maxUploadBytes: 2 * 1024 * 1024,
+    pageSize: 2,
+    secureCookies: false,
+    env: 'test',
+  });
+  server = http.createServer(bundle.app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  base = `http://127.0.0.1:${server.address().port}`;
+  visitor = new Client();
+  visitor.base = base;
+});
+
+after(async () => {
+  if (server) await new Promise((resolve) => server.close(resolve));
+  if (bundle) bundle.close();
+  if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true });
+});
+
+/* ------------------------------------------------------------------ */
+/* Tests                                                               */
+/* ------------------------------------------------------------------ */
+
+test('library is public, account-free and download-focused', async () => {
+  const response = await fetch(`${base}/`);
+  const html = await response.text();
+
+  assert.equal(response.status, 200);
+  assert.match(html, /The shared crate/);
+  assert.match(html, /No accounts, no sign-in/);
+  assert.match(html, /The crate is empty/);
+  assert.doesNotMatch(html, /href="\/login"/);
+  assert.doesNotMatch(html, /href="\/register"/);
+  assert.doesNotMatch(html, /<audio[\s>]/i);
+  assert.match(response.headers.get('content-security-policy'), /media-src 'none'/);
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+
+  const cookies = response.headers.getSetCookie();
+  assert.ok(cookies.length > 0);
+  for (const cookie of cookies) {
+    assert.match(cookie, /^crate_csrf=/);
+    assert.doesNotMatch(cookie, /crate_session/);
+  }
+
+  const health = await fetch(`${base}/healthz`);
+  assert.equal(health.status, 200);
+  assert.deepEqual(await health.json(), { status: 'ok' });
+});
+
+test('upload page is public and account routes are gone', async () => {
+  const upload = await visitor.getPage('/upload');
+  assert.equal(upload.response.status, 200);
+  assert.match(upload.html, /No account needed/);
+  assert.match(upload.html, /name="uploader_name"/);
+  assert.match(upload.html, /name="audio"/);
+  assert.doesNotMatch(upload.html, /type="password"/);
+  assert.doesNotMatch(upload.html, /href="\/login"/);
+
+  for (const pathname of ['/login', '/register', '/account']) {
+    const response = await fetch(`${base}${pathname}`);
+    assert.equal(response.status, 404, `${pathname} should no longer exist`);
+  }
+
+  const logout = await fetch(`${base}/logout`, { method: 'POST', redirect: 'manual' });
+  assert.equal(logout.status, 404);
+});
+
+test('upload rejects missing CSRF tokens, unsupported types, fake audio and oversized files', async () => {
+  const csrf = await visitor.csrfFrom('/upload');
+
+  const noCsrf = await visitor.postMultipart(
+    '/upload',
+    { title: 'No token' },
+    { buffer: taggedWav, name: 'tagged.wav' },
+  );
+  assert.equal(noCsrf.status, 403);
+  assert.match(await noCsrf.text(), /Request expired/);
+
+  const wrongType = await visitor.postMultipart(
+    '/upload',
+    { _csrf: csrf, title: 'Text file' },
+    { buffer: Buffer.from('just some text, not audio'), name: 'fake.txt', type: 'text/plain' },
+  );
+  assert.equal(wrongType.status, 400);
+  assert.match(await wrongType.text(), /supported audio file/);
+
+  const fakeAudio = await visitor.postMultipart(
+    '/upload',
+    { _csrf: csrf, title: 'Fake audio' },
+    { buffer: Buffer.from('this is definitely not a RIFF file'), name: 'fake.wav' },
+  );
+  assert.equal(fakeAudio.status, 400);
+  assert.match(await fakeAudio.text(), /does not look like audio/);
+
+  const missingFile = await visitor.postMultipart('/upload', { _csrf: csrf });
+  assert.equal(missingFile.status, 400);
+  assert.match(await missingFile.text(), /Choose an audio file/);
+
+  const tooLarge = await visitor.postMultipart(
+    '/upload',
+    { _csrf: csrf, title: 'Too large' },
+    { buffer: Buffer.alloc(2 * 1024 * 1024 + 1024, 0), name: 'big.wav' },
+  );
+  assert.equal(tooLarge.status, 413);
+  assert.match(await tooLarge.text(), /larger than the 2 MB limit/);
+});
+
+test('tagged audio is stored with a display name and downloadable as an attachment', async () => {
+  const csrf = await visitor.csrfFrom('/upload');
+  const upload = await visitor.postMultipart(
+    '/upload',
+    { _csrf: csrf, genre: 'Jazz', uploader_name: 'Alice' },
+    { buffer: taggedWav, name: 'tagged.wav' },
+  );
+
+  assert.equal(upload.status, 302);
+  const location = upload.headers.get('location');
+  const match = location.match(/^\/tracks\/(\d+)\?notice=uploaded$/);
+  assert.ok(match, `unexpected redirect ${location}`);
+  tracks.taggedId = Number(match[1]);
+
+  const trackPage = await visitor.getPage(`/tracks/${tracks.taggedId}`);
+  assert.equal(trackPage.response.status, 200);
+  assert.match(trackPage.html, /Tagged Evening/);
+  assert.match(trackPage.html, /The Testers/);
+  assert.match(trackPage.html, /Fixture Album/);
+  assert.match(trackPage.html, /2024/);
+  assert.match(trackPage.html, /Jazz/);
+  assert.match(trackPage.html, /Shared by Alice/);
+  assert.match(trackPage.html, /Uploaded by<\/dt><dd>Alice/);
+  assert.match(trackPage.html, /audio\/wav/);
+  assert.match(trackPage.html, /Download file/);
+  assert.match(trackPage.html, /This is a download, not a stream/);
+  assert.match(trackPage.html, /No account needed/);
+  assert.doesNotMatch(trackPage.html, /<audio[\s>]/i);
+  assert.doesNotMatch(trackPage.html, /<dialog/i);
+  assert.doesNotMatch(trackPage.html, /Remove file/);
+
+  const library = await fetch(`${base}/`);
+  const libraryHtml = await library.text();
+  assert.match(libraryHtml, /Tagged Evening/);
+  assert.match(libraryHtml, /The Testers/);
+
+  const download = await fetch(`${base}/tracks/${tracks.taggedId}/download`);
+  assert.equal(download.status, 200);
+  assert.equal(download.headers.get('content-type'), 'audio/wav');
+  assert.equal(download.headers.get('accept-ranges'), 'none');
+  assert.match(download.headers.get('content-disposition'), /^attachment;/);
+  assert.match(download.headers.get('content-disposition'), /tagged\.wav/);
+  const downloadedBytes = Buffer.from(await download.arrayBuffer());
+  assert.equal(downloadedBytes.length, taggedWav.length);
+  assert.ok(downloadedBytes.equals(taggedWav), 'downloaded bytes should match the upload');
+
+  const rangedDownload = await fetch(`${base}/tracks/${tracks.taggedId}/download`, {
+    headers: { range: 'bytes=0-10' },
+  });
+  assert.equal(rangedDownload.status, 200, 'range requests are served as full downloads');
+  const rangedBytes = Buffer.from(await rangedDownload.arrayBuffer());
+  assert.equal(rangedBytes.length, taggedWav.length);
+
+  const refreshed = await fetch(`${base}/tracks/${tracks.taggedId}`);
+  assert.match(await refreshed.text(), /<dd>2<\/dd>/);
+});
+
+test('embedded cover art is extracted and served without inline audio', async () => {
+  const csrf = await visitor.csrfFrom('/upload');
+  const upload = await visitor.postMultipart(
+    '/upload',
+    { _csrf: csrf, uploader_name: 'Bob' },
+    { buffer: coverMp3, name: 'cover-fixture.mp3', type: 'audio/mpeg' },
+  );
+  assert.equal(upload.status, 302);
+  const id = Number(upload.headers.get('location').match(/^\/tracks\/(\d+)/)[1]);
+  tracks.coverId = id;
+
+  const page = await visitor.getPage(`/tracks/${id}`);
+  assert.match(page.html, /Cover Test Song/);
+  assert.match(page.html, /Cover Artist/);
+  assert.match(page.html, /Cover Album/);
+  assert.match(page.html, /Ambient/);
+  assert.match(page.html, /2025/);
+  assert.match(page.html, /audio\/mpeg/);
+  assert.match(page.html, /<img class="cover cover--lg"/);
+  assert.match(page.html, /Shared by Bob/);
+
+  const cover = await fetch(`${base}/tracks/${id}/cover`);
+  assert.equal(cover.status, 200);
+  assert.equal(cover.headers.get('content-type'), 'image/png');
+  assert.match(cover.headers.get('cache-control'), /immutable/);
+  const coverBytes = Buffer.from(await cover.arrayBuffer());
+  assert.ok(coverBytes.equals(coverPng), 'cover endpoint should return the embedded image');
+
+  const download = await fetch(`${base}/tracks/${id}/download`);
+  assert.equal(download.status, 200);
+  assert.equal(download.headers.get('content-type'), 'audio/mpeg');
+  assert.match(download.headers.get('content-disposition'), /^attachment;/);
+  const downloaded = Buffer.from(await download.arrayBuffer());
+  assert.ok(downloaded.equals(coverMp3));
+
+  const missingCover = await fetch(`${base}/tracks/${tracks.taggedId}/cover`);
+  assert.equal(missingCover.status, 404);
+});
+
+test('any visitor can upload anonymously and see an Anonymous credit', async () => {
+  const secondVisitor = new Client();
+  secondVisitor.base = base;
+  const anonymousWav = makeWav({
+    title: 'No Name Needed',
+    artist: 'Another Visitor',
+    frequency: 550,
+  });
+  const csrf = await secondVisitor.csrfFrom('/upload');
+  const upload = await secondVisitor.postMultipart(
+    '/upload',
+    { _csrf: csrf },
+    { buffer: anonymousWav, name: 'anonymous.wav' },
+  );
+  assert.equal(upload.status, 302);
+  const id = Number(upload.headers.get('location').match(/^\/tracks\/(\d+)/)[1]);
+  tracks.anonymousId = id;
+
+  const page = await fetch(`${base}/tracks/${id}`);
+  const html = await page.text();
+  assert.match(html, /No Name Needed/);
+  assert.match(html, /Shared by Anonymous/);
+  assert.match(html, /Uploaded by<\/dt><dd>Anonymous/);
+  assert.doesNotMatch(html, /crate_session/);
+});
+
+test('unsafe titles are escaped and download filenames stay flat', async () => {
+  const thirdVisitor = new Client();
+  thirdVisitor.base = base;
+  const unsafeWav = makeWav({ title: 'Unsafe', artist: 'Visitor', frequency: 660 });
+  const csrf = await thirdVisitor.csrfFrom('/upload');
+  const upload = await thirdVisitor.postMultipart(
+    '/upload',
+    {
+      _csrf: csrf,
+      title: '<script>alert("x")</script>',
+      uploader_name: '<b>Unsafe</b>',
+    },
+    { buffer: unsafeWav, name: '../../evil.wav' },
+  );
+  assert.equal(upload.status, 302);
+  const id = Number(upload.headers.get('location').match(/^\/tracks\/(\d+)/)[1]);
+  tracks.unsafeId = id;
+
+  const page = await thirdVisitor.getPage(`/tracks/${id}`);
+  assert.match(page.html, /&lt;script&gt;alert\(&#34;x&#34;\)&lt;\/script&gt;/);
+  assert.match(page.html, /&lt;b&gt;Unsafe&lt;\/b&gt;/);
+  assert.doesNotMatch(page.html, /<script>alert\("x"\)<\/script>/);
+  assert.doesNotMatch(page.html, /<b>Unsafe<\/b>/);
+
+  const download = await fetch(`${base}/tracks/${id}/download`);
+  const disposition = download.headers.get('content-disposition');
+  assert.doesNotMatch(disposition, /\.\.\//);
+  await download.arrayBuffer();
+});
+
+test('search and sorting work across titles, artists, albums and names', async () => {
+  const byArtist = await fetch(`${base}/?q=The+Testers`);
+  const artistHtml = await byArtist.text();
+  assert.match(artistHtml, /Tagged Evening/);
+  assert.match(artistHtml, /1 file matches/);
+
+  const byAlbum = await fetch(`${base}/?q=Fixture+Album`);
+  assert.match(await byAlbum.text(), /Tagged Evening/);
+
+  const byUploader = await fetch(`${base}/?q=Alice`);
+  assert.match(await byUploader.text(), /Tagged Evening/);
+
+  const noResults = await fetch(`${base}/?q=nothing-matches-this`);
+  const emptyHtml = await noResults.text();
+  assert.match(emptyHtml, /No files match that search/);
+  assert.doesNotMatch(emptyHtml, /Tagged Evening/);
+
+  for (const sort of ['oldest', 'title', 'artist', 'downloads']) {
+    const response = await fetch(`${base}/?sort=${sort}`);
+    assert.equal(response.status, 200);
+  }
+});
+
+test('duplicate uploads point back to the existing file', async () => {
+  const csrf = await visitor.csrfFrom('/upload');
+  const duplicate = await visitor.postMultipart(
+    '/upload',
+    { _csrf: csrf, title: 'A different title' },
+    { buffer: taggedWav, name: 'same-bytes.wav' },
+  );
+
+  assert.equal(duplicate.status, 302);
+  assert.equal(duplicate.headers.get('location'), `/tracks/${tracks.taggedId}?notice=already-here`);
+
+  const page = await visitor.getPage(`/tracks/${tracks.taggedId}?notice=already-here`);
+  assert.match(page.html, /already in the crate/);
+
+  const taggedCount = bundle.db
+    .prepare("SELECT COUNT(*) AS count FROM tracks WHERE title = 'Tagged Evening'")
+    .get().count;
+  assert.equal(taggedCount, 1);
+  const differentTitle = bundle.db
+    .prepare("SELECT COUNT(*) AS count FROM tracks WHERE title = 'A different title'")
+    .get().count;
+  assert.equal(differentTitle, 0);
+});
+
+test('library pagination works with the configured page size', async () => {
+  const firstPage = await visitor.getPage('/');
+  assert.match(firstPage.html, /Page 1 of 2/);
+  assert.match(firstPage.html, /Next/);
+
+  const secondPage = await visitor.getPage('/?page=2');
+  assert.match(secondPage.html, /Page 2 of 2/);
+  assert.match(secondPage.html, /Previous/);
+  assert.doesNotMatch(secondPage.html, /Next<\/a>/);
+});
+
+test('there is no delete endpoint and no account tables', async () => {
+  const tables = bundle.db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+    .all()
+    .map((row) => row.name);
+  assert.ok(tables.includes('tracks'));
+  assert.ok(!tables.includes('users'), 'users table should be gone');
+  assert.ok(!tables.includes('sessions'), 'sessions table should be gone');
+
+  const columns = bundle.db.pragma('table_info(tracks)').map((column) => column.name);
+  assert.ok(columns.includes('uploader_name'));
+  assert.ok(!columns.includes('uploader_id'));
+
+  const version = bundle.db.pragma('user_version', { simple: true });
+  assert.equal(version, 2);
+
+  const csrf = await visitor.csrfFrom('/upload');
+  const deletion = await fetch(`${base}/tracks/${tracks.taggedId}/delete`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/x-www-form-urlencoded',
+      cookie: [...visitor.cookies.entries()].map(([name, value]) => `${name}=${value}`).join('; '),
+    },
+    body: new URLSearchParams({ _csrf: csrf }).toString(),
+    redirect: 'manual',
+  });
+  assert.equal(deletion.status, 404);
+
+  const stillThere = await fetch(`${base}/tracks/${tracks.taggedId}`);
+  assert.equal(stillThere.status, 200);
+});
+
+test('unknown pages and tracks return 404', async () => {
+  const missingPage = await fetch(`${base}/nope`);
+  assert.equal(missingPage.status, 404);
+  assert.match(await missingPage.text(), /Page not found/);
+
+  const admin = await fetch(`${base}/admin`);
+  assert.equal(admin.status, 404);
+
+  const missingTrack = await fetch(`${base}/tracks/999999`);
+  assert.equal(missingTrack.status, 404);
+
+  const missingDownload = await fetch(`${base}/tracks/999999/download`);
+  assert.equal(missingDownload.status, 404);
+});
+
+test('the database and files live under the configured data directory', () => {
+  assert.ok(fs.existsSync(path.join(tempDir, 'crate.db')));
+  assert.ok(fs.existsSync(path.join(tempDir, 'uploads')));
+  assert.ok(fs.existsSync(path.join(tempDir, 'tmp')));
+  assert.equal(fs.readdirSync(path.join(tempDir, 'tmp')).length, 0);
+});

@@ -1,0 +1,74 @@
+<%- include('partials/head', { title: 'Upload music', bodyClass: '' }) %>
+
+<section class="page-head">
+  <div class="page-head-copy">
+    <h1 class="page-title">Add a file</h1>
+    <p class="page-lede">No account needed. Drop in an audio file; Crate reads its tags and cover art, then puts it on the shelf for anyone to download.</p>
+  </div>
+</section>
+
+<%- include('partials/notice') %>
+
+<% if (error) { %>
+  <div class="alert alert--spaced" role="alert">
+    <%- include('partials/icons', { name: 'alert' }) %>
+    <span><%= error %></span>
+  </div>
+<% } %>
+
+<form class="form-card" method="post" action="/upload" enctype="multipart/form-data">
+  <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+
+  <div class="dropzone" data-dropzone>
+    <input class="visually-hidden" id="audio" name="audio" type="file" accept="<%= supported.map((ext) => `.${ext}`).join(',') %>" data-file-input required>
+    <label class="dropzone-inner" for="audio">
+      <span class="dropzone-icon"><%- include('partials/icons', { name: 'upload' }) %></span>
+      <span class="dropzone-title">Choose an audio file</span>
+      <span class="dropzone-hint">MP3, FLAC, WAV, OGG, Opus, M4A, AAC, AIFF or WMA, up to <%= maxUploadMb %> MB</span>
+      <span class="dropzone-file" data-file-name>No file chosen</span>
+    </label>
+  </div>
+
+  <div class="uploader-field">
+    <div class="field">
+      <label for="uploader_name">Your name <span class="field-optional">(optional)</span></label>
+      <input class="input" id="uploader_name" name="uploader_name" type="text" maxlength="60" value="<%= values.uploader_name || '' %>" placeholder="Shown as Anonymous if left empty">
+      <p class="field-help">For attribution on the track page. This does not create an account.</p>
+    </div>
+  </div>
+
+  <fieldset class="tag-fields">
+    <legend>Tags</legend>
+    <p class="field-help">Crate reads these from the file when they are present. Anything you type here wins.</p>
+    <div class="form-grid">
+      <div class="field">
+        <label for="title">Title</label>
+        <input class="input" id="title" name="title" type="text" maxlength="200" value="<%= values.title || '' %>" placeholder="Read from the file">
+      </div>
+      <div class="field">
+        <label for="artist">Artist</label>
+        <input class="input" id="artist" name="artist" type="text" maxlength="200" value="<%= values.artist || '' %>" placeholder="Read from the file">
+      </div>
+      <div class="field">
+        <label for="album">Album</label>
+        <input class="input" id="album" name="album" type="text" maxlength="200" value="<%= values.album || '' %>" placeholder="Optional">
+      </div>
+      <div class="field">
+        <label for="genre">Genre</label>
+        <input class="input" id="genre" name="genre" type="text" maxlength="120" value="<%= values.genre || '' %>" placeholder="Optional">
+      </div>
+    </div>
+  </fieldset>
+
+  <div class="form-actions">
+    <a class="button button--ghost" href="/">Cancel</a>
+    <button class="button button--primary" type="submit">
+      <%- include('partials/icons', { name: 'plus' }) %>
+      Add to crate
+    </button>
+  </div>
+</form>
+
+<p class="page-note">Files are public and served as downloads. Crate has no player, no streams and no accounts.</p>
+
+<%- include('partials/foot') %>
