@@ -1,6 +1,5 @@
 <li class="track-row" data-track-row data-track-id="<%= track.id %>">
   <div class="track-main">
-    <input class="track-select" type="checkbox" data-track-select value="<%= track.id %>" aria-label="Select <%= track.title %> for batch download">
     <a class="track-cover-link" href="/tracks/<%= track.id %>" tabindex="-1" aria-hidden="true">
       <%- include('cover', { track, size: 'sm' }) %>
     </a>

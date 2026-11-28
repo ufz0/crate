@@ -207,8 +207,6 @@
         var id = row.getAttribute('data-track-id');
         var isSelected = selectedTracks.has(id);
         row.classList.toggle('is-selected', isSelected);
-        var checkbox = row.querySelector('[data-track-select]');
-        if (checkbox) checkbox.checked = isSelected;
       });
       if (bulkBar) bulkBar.hidden = ids.length === 0;
       if (bulkCount) bulkCount.textContent = String(ids.length);
@@ -227,12 +225,6 @@
 
     trackRows.forEach(function (row) {
       var id = row.getAttribute('data-track-id');
-      var checkbox = row.querySelector('[data-track-select]');
-      if (checkbox) {
-        checkbox.addEventListener('change', function () {
-          setTrackSelected(id, checkbox.checked);
-        });
-      }
       row.addEventListener(
         'click',
         function (event) {

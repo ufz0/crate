@@ -6,7 +6,7 @@ Crate is a small, self-hosted music library built for **downloading**, with a li
 
 - A public library with search, sorting, pagination and download counts.
 - Multi-file uploads with a live progress row for each file.
-- Shift-click or checkbox selection to download selected tracks together as a ZIP.
+- Shift-click selection to download selected tracks together as a ZIP.
 - Public uploads for MP3, FLAC, WAV, OGG, Opus, M4A, AAC, AIFF and WMA files.
 - Reads title, artist, album, genre, year, duration and embedded cover art from tags.
 - Optional display name per upload for attribution. It creates no account and is shown as "Anonymous" when empty.
@@ -21,7 +21,7 @@ There is no login, registration, user table, session, password, role, admin area
 
 The upload form accepts several files at once (10 by default). The browser uploads them one by one and shows a progress row for each file, including success, duplicate and error states. Tag overrides are only applied to single-file uploads; batch uploads use each file's embedded tags.
 
-In the library, hold Shift while clicking a track row (or tick its checkbox) to select it. A download bar appears above the list and bundles the selection into `crate-selection.zip`.
+In the library, hold Shift while clicking a track row to select it. A download bar appears above the list and bundles the selection into `crate-selection.zip`.
 
 ### No delete button
 

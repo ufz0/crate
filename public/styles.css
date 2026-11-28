@@ -818,14 +818,6 @@ select {
   background: var(--bg-raised);
 }
 
-.track-select {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  cursor: pointer;
-  accent-color: var(--accent);
-}
-
 .track-main {
   display: flex;
   align-items: center;
