@@ -4,6 +4,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
+import AdmZip from 'adm-zip';
 import { createApp } from '../src/app.js';
 
 /* ------------------------------------------------------------------ */
@@ -195,17 +196,20 @@ class Client {
     return extractCsrf(html);
   }
 
-  async postMultipart(pathname, fields, file) {
+  async postMultipart(pathname, fields, files, options = {}) {
     const form = new FormData();
     for (const [name, value] of Object.entries(fields)) form.append(name, value);
-    if (file) {
+    const list = Array.isArray(files) ? files : files ? [files] : [];
+    for (const file of list) {
       form.append(
         'audio',
         new Blob([file.buffer], { type: file.type ?? 'audio/wav' }),
         file.name,
       );
     }
-    return this.request(pathname, { method: 'POST', body: form });
+    const headers = {};
+    if (options.json) headers.accept = 'application/json';
+    return this.request(pathname, { method: 'POST', body: form, headers });
   }
 }
 
@@ -277,7 +281,9 @@ test('upload page is public and account routes are gone', async () => {
   assert.equal(upload.response.status, 200);
   assert.match(upload.html, /No account needed/);
   assert.match(upload.html, /name="uploader_name"/);
-  assert.match(upload.html, /name="audio"/);
+  assert.match(upload.html, /name="audio"[^>]*multiple/);
+  assert.match(upload.html, /data-upload-form/);
+  assert.match(upload.html, /data-upload-queue/);
   assert.doesNotMatch(upload.html, /type="password"/);
   assert.doesNotMatch(upload.html, /href="\/login"/);
 
@@ -319,7 +325,7 @@ test('upload rejects missing CSRF tokens, unsupported types, fake audio and over
 
   const missingFile = await visitor.postMultipart('/upload', { _csrf: csrf });
   assert.equal(missingFile.status, 400);
-  assert.match(await missingFile.text(), /Choose an audio file/);
+  assert.match(await missingFile.text(), /Choose at least one audio file/);
 
   const tooLarge = await visitor.postMultipart(
     '/upload',
@@ -588,6 +594,131 @@ test('library pagination works with the configured page size', async () => {
   assert.match(secondPage.html, /Page 2 of 2/);
   assert.match(secondPage.html, /Previous/);
   assert.doesNotMatch(secondPage.html, /Next<\/a>/);
+});
+
+test('JSON uploads return a per-file result for the progress UI', async () => {
+  const jsonWav = makeWav({
+    title: 'JSON Upload',
+    artist: 'JSON Artist',
+    frequency: 720,
+  });
+  const csrf = await visitor.csrfFrom('/upload');
+
+  const upload = await visitor.postMultipart(
+    '/upload',
+    {
+      _csrf: csrf,
+      uploader_name: 'JSON Tester',
+      title: 'JSON Override',
+    },
+    { buffer: jsonWav, name: 'json-upload.wav' },
+    { json: true },
+  );
+
+  assert.equal(upload.status, 200);
+  assert.equal(upload.headers.get('content-type'), 'application/json; charset=utf-8');
+  const payload = await upload.json();
+  assert.equal(payload.ok, true);
+  assert.equal(payload.duplicate, false);
+  assert.match(payload.track.url, /^\/tracks\/\d+$/);
+  assert.equal(payload.track.title, 'JSON Override');
+  const page = await fetch(`${base}${payload.track.url}`);
+  assert.match(await page.text(), /JSON Override/);
+
+  const duplicate = await visitor.postMultipart(
+    '/upload',
+    { _csrf: csrf, uploader_name: 'JSON Tester' },
+    { buffer: jsonWav, name: 'same-json-upload.wav' },
+    { json: true },
+  );
+  const duplicatePayload = await duplicate.json();
+  assert.equal(duplicate.status, 200);
+  assert.equal(duplicatePayload.ok, true);
+  assert.equal(duplicatePayload.duplicate, true);
+  assert.equal(duplicatePayload.track.url, payload.track.url);
+});
+
+test('multiple files can be uploaded in one form submission', async () => {
+  const multiOne = makeWav({ title: 'Batch One', artist: 'Batch Artist', frequency: 740 });
+  const multiTwo = makeWav({ title: 'Batch Two', artist: 'Batch Artist', frequency: 760 });
+  const csrf = await visitor.csrfFrom('/upload');
+
+  const upload = await visitor.postMultipart(
+    '/upload',
+    {
+      _csrf: csrf,
+      uploader_name: 'Batch Tester',
+      title: 'This override must be ignored for multi-upload',
+    },
+    [
+      { buffer: multiOne, name: 'batch-one.wav' },
+      { buffer: multiTwo, name: 'batch-two.wav' },
+    ],
+  );
+
+  assert.equal(upload.status, 302);
+  assert.equal(upload.headers.get('location'), '/?notice=uploaded-many');
+
+  const batchTracks = bundle.db
+    .prepare(
+      "SELECT title FROM tracks WHERE uploader_name = 'Batch Tester' ORDER BY id ASC",
+    )
+    .all()
+    .map((row) => row.title);
+  assert.deepEqual(batchTracks, ['Batch One', 'Batch Two']);
+
+  const notice = await fetch(`${base}/?notice=uploaded-many`);
+  assert.match(await notice.text(), /The files are in the crate/);
+});
+
+test('selected tracks download together as a zip archive', async () => {
+  const first = bundle.db
+    .prepare('SELECT download_count FROM tracks WHERE id = ?')
+    .get(tracks.taggedId).download_count;
+  const second = bundle.db
+    .prepare('SELECT download_count FROM tracks WHERE id = ?')
+    .get(tracks.coverId).download_count;
+
+  const response = await fetch(
+    `${base}/tracks/bulk-download?ids=${tracks.taggedId},${tracks.coverId}`,
+  );
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('content-type'), 'application/zip');
+  assert.match(response.headers.get('content-disposition'), /^attachment;/);
+  assert.match(response.headers.get('content-disposition'), /crate-selection\.zip/);
+
+  const zip = new AdmZip(Buffer.from(await response.arrayBuffer()));
+  const entries = new Map(zip.getEntries().map((entry) => [entry.entryName, entry.getData()]));
+  assert.deepEqual([...entries.keys()].sort(), ['cover-fixture.mp3', 'tagged.wav']);
+  assert.ok(entries.get('tagged.wav').equals(taggedWav));
+  assert.ok(entries.get('cover-fixture.mp3').equals(coverMp3));
+
+  const updatedFirst = bundle.db
+    .prepare('SELECT download_count FROM tracks WHERE id = ?')
+    .get(tracks.taggedId).download_count;
+  const updatedSecond = bundle.db
+    .prepare('SELECT download_count FROM tracks WHERE id = ?')
+    .get(tracks.coverId).download_count;
+  assert.equal(updatedFirst, first + 1);
+  assert.equal(updatedSecond, second + 1);
+
+  const library = await fetch(`${base}/`);
+  const html = await library.text();
+  assert.match(html, /data-bulk-bar/);
+  assert.match(html, /data-bulk-download/);
+  assert.match(html, /Shift-click a track/);
+});
+
+test('bulk download rejects empty or unknown selections', async () => {
+  const empty = await fetch(`${base}/tracks/bulk-download`);
+  assert.equal(empty.status, 400);
+  assert.match(await empty.text(), /Select at least one track/);
+
+  const invalid = await fetch(`${base}/tracks/bulk-download?ids=abc,xyz`);
+  assert.equal(invalid.status, 400);
+
+  const missing = await fetch(`${base}/tracks/bulk-download?ids=999999`);
+  assert.equal(missing.status, 404);
 });
 
 test('there is no delete endpoint and no account tables', async () => {

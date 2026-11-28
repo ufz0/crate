@@ -190,13 +190,93 @@
   });
 
   /* ---------------------------------------------------------------- */
-  /* Upload dropzone                                                   */
+  /* Multi-select and batched download                                 */
   /* ---------------------------------------------------------------- */
 
-  var fileInput = document.querySelector('[data-file-input]');
-  if (fileInput) {
-    var dropzone = fileInput.closest('[data-dropzone]');
-    var fileName = dropzone ? dropzone.querySelector('[data-file-name]') : null;
+  var trackRows = Array.prototype.slice.call(document.querySelectorAll('[data-track-row]'));
+  if (trackRows.length) {
+    var bulkBar = document.querySelector('[data-bulk-bar]');
+    var bulkCount = document.querySelector('[data-bulk-count]');
+    var bulkDownload = document.querySelector('[data-bulk-download]');
+    var bulkClear = document.querySelector('[data-bulk-clear]');
+    var selectedTracks = new Set();
+
+    function syncBulkBar() {
+      var ids = Array.from(selectedTracks);
+      trackRows.forEach(function (row) {
+        var id = row.getAttribute('data-track-id');
+        var isSelected = selectedTracks.has(id);
+        row.classList.toggle('is-selected', isSelected);
+        var checkbox = row.querySelector('[data-track-select]');
+        if (checkbox) checkbox.checked = isSelected;
+      });
+      if (bulkBar) bulkBar.hidden = ids.length === 0;
+      if (bulkCount) bulkCount.textContent = String(ids.length);
+      if (bulkDownload) {
+        bulkDownload.href = '/tracks/bulk-download?ids=' + encodeURIComponent(ids.join(','));
+        bulkDownload.textContent =
+          ids.length === 1 ? 'Download 1 file' : 'Download ' + ids.length + ' files';
+      }
+    }
+
+    function setTrackSelected(id, selected) {
+      if (selected) selectedTracks.add(id);
+      else selectedTracks.delete(id);
+      syncBulkBar();
+    }
+
+    trackRows.forEach(function (row) {
+      var id = row.getAttribute('data-track-id');
+      var checkbox = row.querySelector('[data-track-select]');
+      if (checkbox) {
+        checkbox.addEventListener('change', function () {
+          setTrackSelected(id, checkbox.checked);
+        });
+      }
+      row.addEventListener(
+        'click',
+        function (event) {
+          if (!event.shiftKey) return;
+          event.preventDefault();
+          event.stopPropagation();
+          setTrackSelected(id, !selectedTracks.has(id));
+        },
+        true,
+      );
+    });
+
+    if (bulkClear) {
+      bulkClear.addEventListener('click', function () {
+        selectedTracks.clear();
+        syncBulkBar();
+      });
+    }
+
+    syncBulkBar();
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Multi-file uploads with per-file progress                         */
+  /* ---------------------------------------------------------------- */
+
+  var uploadForm = document.querySelector('[data-upload-form]');
+  var fileInput = uploadForm ? uploadForm.querySelector('[data-file-input]') : null;
+  var uploadQueue = document.querySelector('[data-upload-queue]');
+
+  if (uploadForm && fileInput && uploadQueue) {
+    var dropzone = uploadForm.querySelector('[data-dropzone]');
+    var fileLabel = dropzone ? dropzone.querySelector('[data-file-name]') : null;
+    var tagFields = uploadForm.querySelector('[data-tag-fields]');
+    var multiHint = uploadForm.querySelector('[data-multi-hint]');
+    var queueRows = uploadQueue.querySelector('[data-upload-rows]');
+    var queueSummary = uploadQueue.querySelector('[data-upload-summary]');
+    var queueClose = uploadQueue.querySelector('[data-upload-close]');
+    var submitButton = uploadForm.querySelector('[data-upload-submit]');
+    var csrfInput = uploadForm.querySelector('input[name="_csrf"]');
+    var maxFiles = Math.max(
+      1,
+      Number.parseInt(uploadForm.getAttribute('data-max-files'), 10) || 1,
+    );
 
     function formatSize(bytes) {
       if (bytes < 1024) return bytes + ' B';
@@ -210,19 +290,60 @@
       return (amount >= 100 ? Math.round(amount) : amount.toFixed(1)) + ' ' + units[unit];
     }
 
-    function showFile() {
-      var file = fileInput.files && fileInput.files[0];
-      if (!fileName) return;
-      if (file) {
-        fileName.textContent = file.name + ', ' + formatSize(file.size);
-        if (dropzone) dropzone.classList.add('has-file');
-      } else {
-        fileName.textContent = 'No file chosen';
-        if (dropzone) dropzone.classList.remove('has-file');
+    function fileListFrom(files) {
+      var limited = Array.prototype.slice.call(files || []).slice(0, maxFiles);
+      if (typeof DataTransfer === 'function') {
+        try {
+          var transfer = new DataTransfer();
+          limited.forEach(function (file) {
+            transfer.items.add(file);
+          });
+          return transfer.files;
+        } catch (error) {
+          // Fall through to the browser's own file list.
+        }
       }
+      return null;
     }
 
-    fileInput.addEventListener('change', showFile);
+    function selectedFiles() {
+      return Array.prototype.slice.call(fileInput.files || []).slice(0, maxFiles);
+    }
+
+    function updateTagFields() {
+      var multiple = selectedFiles().length > 1;
+      if (tagFields) tagFields.disabled = multiple;
+      if (multiHint) multiHint.hidden = !multiple;
+    }
+
+    function showSelection() {
+      var files = selectedFiles();
+      if (fileLabel) {
+        if (files.length === 0) {
+          fileLabel.textContent = 'No files chosen';
+        } else if (files.length === 1) {
+          fileLabel.textContent = files[0].name + ', ' + formatSize(files[0].size);
+        } else {
+          var total = files.reduce(function (sum, file) {
+            return sum + file.size;
+          }, 0);
+          fileLabel.textContent = files.length + ' files selected, ' + formatSize(total);
+        }
+      }
+      if (dropzone) dropzone.classList.toggle('has-file', files.length > 0);
+      updateTagFields();
+    }
+
+    function normalizeSelection() {
+      var files = Array.prototype.slice.call(fileInput.files || []);
+      if (files.length > maxFiles) {
+        var limited = fileListFrom(files);
+        if (limited) fileInput.files = limited;
+      }
+      showSelection();
+    }
+
+    fileInput.addEventListener('change', normalizeSelection);
 
     if (dropzone) {
       ['dragenter', 'dragover'].forEach(function (eventName) {
@@ -240,14 +361,212 @@
       dropzone.addEventListener('drop', function (event) {
         var dropped = event.dataTransfer && event.dataTransfer.files;
         if (!dropped || !dropped.length) return;
-        try {
-          var transfer = new DataTransfer();
-          transfer.items.add(dropped[0]);
-          fileInput.files = transfer.files;
-          showFile();
-        } catch (error) {
-          // Fall back to the regular file picker.
+        var limited = fileListFrom(dropped);
+        if (!limited) return;
+        fileInput.files = limited;
+        showSelection();
+      });
+    }
+
+    function createQueueRow(file) {
+      var item = document.createElement('li');
+      item.className = 'upload-queue-item';
+
+      var head = document.createElement('div');
+      head.className = 'upload-item-head';
+      var name = document.createElement('span');
+      name.className = 'upload-item-name';
+      name.textContent = file.name;
+      var status = document.createElement('span');
+      status.className = 'upload-item-status';
+      status.textContent = 'Waiting';
+      head.appendChild(name);
+      head.appendChild(status);
+
+      var progress = document.createElement('progress');
+      progress.className = 'upload-progress';
+      progress.max = 100;
+      progress.value = 0;
+      progress.setAttribute('aria-label', 'Upload progress for ' + file.name);
+
+      var foot = document.createElement('div');
+      foot.className = 'upload-item-foot';
+      var meta = document.createElement('span');
+      meta.className = 'upload-item-meta';
+      meta.textContent = formatSize(file.size);
+      var link = document.createElement('a');
+      link.className = 'upload-item-link';
+      link.textContent = 'Open track';
+      link.hidden = true;
+      foot.appendChild(meta);
+      foot.appendChild(link);
+
+      var errorText = document.createElement('p');
+      errorText.className = 'upload-item-error';
+      errorText.hidden = true;
+
+      item.appendChild(head);
+      item.appendChild(progress);
+      item.appendChild(foot);
+      item.appendChild(errorText);
+
+      return {
+        file: file,
+        element: item,
+        status: status,
+        progress: progress,
+        link: link,
+        error: errorText,
+      };
+    }
+
+    function gatherFields(singleFile) {
+      var data = new FormData();
+      data.append('_csrf', csrfInput ? csrfInput.value : '');
+      var uploader = uploadForm.querySelector('input[name="uploader_name"]');
+      if (uploader && uploader.value.trim()) {
+        data.append('uploader_name', uploader.value.trim());
+      }
+      if (singleFile) {
+        ['title', 'artist', 'album', 'genre'].forEach(function (name) {
+          var field = uploadForm.querySelector('[name="' + name + '"]');
+          if (field && field.value.trim()) data.append(name, field.value);
+        });
+      }
+      return data;
+    }
+
+    function uploadOne(item, singleFile) {
+      return new Promise(function (resolve) {
+        var xhr = new XMLHttpRequest();
+        var data = gatherFields(singleFile);
+        data.append('audio', item.file, item.file.name);
+        xhr.open('POST', '/upload', true);
+        xhr.setRequestHeader('Accept', 'application/json');
+        xhr.upload.addEventListener('progress', function (event) {
+          if (!event.lengthComputable) return;
+          var percent = Math.max(
+            0,
+            Math.min(99, Math.round((event.loaded / event.total) * 100)),
+          );
+          item.progress.value = percent;
+          item.status.textContent = 'Uploading ' + percent + '%';
+        });
+        xhr.upload.addEventListener('load', function () {
+          item.progress.value = 99;
+          item.status.textContent = 'Processing';
+        });
+        xhr.addEventListener('load', function () {
+          var payload = null;
+          try {
+            payload = JSON.parse(xhr.responseText);
+          } catch (error) {
+            payload = null;
+          }
+          if (xhr.status >= 200 && xhr.status < 300 && payload && payload.ok) {
+            resolve({ ok: true, data: payload });
+          } else {
+            resolve({
+              ok: false,
+              error:
+                payload && payload.error
+                  ? payload.error
+                  : 'Upload failed with status ' + xhr.status + '.',
+            });
+          }
+        });
+        xhr.addEventListener('error', function () {
+          resolve({ ok: false, error: 'Network error while uploading.' });
+        });
+        xhr.addEventListener('abort', function () {
+          resolve({ ok: false, error: 'Upload cancelled.' });
+        });
+        xhr.send(data);
+      });
+    }
+
+    async function runUploads(files) {
+      queueRows.textContent = '';
+      uploadQueue.hidden = false;
+      if (typeof uploadQueue.scrollIntoView === 'function') {
+        uploadQueue.scrollIntoView({ block: 'nearest' });
+      }
+      if (queueClose) queueClose.hidden = true;
+      if (submitButton) submitButton.disabled = true;
+      fileInput.disabled = true;
+
+      var items = files.map(function (file) {
+        var item = createQueueRow(file);
+        queueRows.appendChild(item.element);
+        return item;
+      });
+
+      var saved = 0;
+      var duplicates = 0;
+      var failed = 0;
+      var singleFile = files.length === 1;
+
+      for (var index = 0; index < items.length; index += 1) {
+        var item = items[index];
+        item.element.classList.add('is-uploading');
+        item.status.textContent = 'Preparing';
+        if (queueSummary) {
+          queueSummary.textContent = 'Uploading ' + (index + 1) + ' of ' + items.length;
         }
+
+        var result = await uploadOne(item, singleFile);
+        item.element.classList.remove('is-uploading');
+
+        if (result.ok) {
+          item.element.classList.add('is-done');
+          item.progress.value = 100;
+          item.status.textContent = result.data.duplicate ? 'Already in crate' : 'Added';
+          if (result.data.track && result.data.track.url) {
+            item.link.href = result.data.track.url;
+            item.link.hidden = false;
+          }
+          if (result.data.duplicate) duplicates += 1;
+          else saved += 1;
+        } else {
+          item.element.classList.add('is-error');
+          item.status.textContent = 'Failed';
+          item.error.textContent = result.error;
+          item.error.hidden = false;
+          failed += 1;
+        }
+      }
+
+      if (submitButton) submitButton.disabled = false;
+      fileInput.disabled = false;
+      fileInput.value = '';
+      showSelection();
+
+      if (queueClose) queueClose.hidden = false;
+      if (queueSummary) {
+        var parts = [];
+        if (saved) parts.push(saved + (saved === 1 ? ' file added' : ' files added'));
+        if (duplicates) {
+          parts.push(
+            duplicates + (duplicates === 1 ? ' file was already in the crate' : ' files were already in the crate'),
+          );
+        }
+        if (failed) parts.push(failed + (failed === 1 ? ' file failed' : ' files failed'));
+        queueSummary.textContent = parts.length ? parts.join('. ') + '.' : 'No files uploaded.';
+      }
+    }
+
+    uploadForm.addEventListener('submit', function (event) {
+      var files = selectedFiles();
+      if (files.length === 0) return;
+      event.preventDefault();
+      if (submitButton && submitButton.disabled) return;
+      runUploads(files);
+    });
+
+    if (queueClose) {
+      queueClose.addEventListener('click', function () {
+        uploadQueue.hidden = true;
+        queueRows.textContent = '';
       });
     }
   }

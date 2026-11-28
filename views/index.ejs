@@ -61,6 +61,15 @@
     <% } %>
   </div>
 <% } else { %>
+  <div class="bulk-bar" data-bulk-bar aria-live="polite" hidden>
+    <span class="bulk-count"><strong data-bulk-count>0</strong> selected</span>
+    <div class="bulk-actions">
+      <a class="button button--primary button--sm" href="/tracks/bulk-download" data-bulk-download>Download selected</a>
+      <button class="button button--ghost button--sm" type="button" data-bulk-clear>Clear</button>
+    </div>
+  </div>
+  <p class="selection-hint">Shift-click a track, or use its checkbox, to select it for a batched download.</p>
+
   <div class="track-list-head" aria-hidden="true">
     <span>Track</span>
     <span>Album</span>

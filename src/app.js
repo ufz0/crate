@@ -9,6 +9,7 @@ import { formatBytes, formatDate, formatDuration, formatNumber } from './format.
 
 const NOTICES = {
   uploaded: { kind: 'success', text: 'The file is in the crate.' },
+  'uploaded-many': { kind: 'success', text: 'The files are in the crate.' },
   'already-here': { kind: 'info', text: 'That exact file was already in the crate.' },
 };
 

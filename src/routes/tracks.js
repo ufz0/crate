@@ -4,6 +4,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import express from 'express';
 import multer from 'multer';
+import { ZipArchive } from 'archiver';
 import {
   contentDisposition,
   extensionOf,
@@ -14,8 +15,8 @@ import {
   safeDownloadName,
   SUPPORTED_EXTENSIONS,
 } from '../audio.js';
-import { notFound } from '../errors.js';
-import { cleanText, csrfCheck, isValidCsrf } from '../security.js';
+import { HttpError, notFound } from '../errors.js';
+import { cleanText, isValidCsrf } from '../security.js';
 
 const SORT_OPTIONS = {
   newest: 't.created_at DESC, t.id DESC',
@@ -87,6 +88,38 @@ async function readFirstBytes(filePath, length = 16) {
   }
 }
 
+function wantsJson(req) {
+  return String(req.get('accept') ?? '').includes('application/json');
+}
+
+function uploadFailure(message, status = 400) {
+  const error = new Error(message);
+  error.status = status;
+  return error;
+}
+
+async function removeTempFiles(files) {
+  await Promise.all(
+    (files ?? []).map((file) =>
+      file?.path ? fsp.rm(file.path, { force: true }).catch(() => {}) : null,
+    ),
+  );
+}
+
+function uniqueArchiveName(rawName, usedNames) {
+  const safe = safeDownloadName(rawName || 'track');
+  const extension = path.extname(safe).slice(0, 10);
+  const base = (path.basename(safe, extension) || 'track').slice(0, 170);
+  let candidate = `${base}${extension}`;
+  let counter = 2;
+  while (usedNames.has(candidate.toLowerCase())) {
+    candidate = `${base} (${counter})${extension}`;
+    counter += 1;
+  }
+  usedNames.add(candidate.toLowerCase());
+  return candidate;
+}
+
 export function createTracksRouter({ db, config }) {
   const router = express.Router();
 
@@ -99,6 +132,7 @@ export function createTracksRouter({ db, config }) {
       error,
       values,
       maxUploadMb,
+      maxFiles: config.maxFilesPerUpload,
       supported: SUPPORTED_EXTENSIONS,
     });
   }
@@ -175,10 +209,10 @@ export function createTracksRouter({ db, config }) {
     storage,
     limits: {
       fileSize: config.maxUploadBytes,
-      files: 1,
+      files: config.maxFilesPerUpload,
       fields: 16,
       fieldSize: 20_000,
-      parts: 24,
+      parts: config.maxFilesPerUpload + 20,
     },
     fileFilter(req, file, cb) {
       if (!isValidCsrf(req)) {
@@ -198,57 +232,16 @@ export function createTracksRouter({ db, config }) {
     },
   });
 
-  function uploadSingle(req, res, next) {
-    upload.single('audio')(req, res, (error) => {
-      if (!error) return next();
-      if (error.status === 403) return next(error);
-      if (error.code === 'LIMIT_FILE_SIZE') {
-        const maxMb = Math.max(1, Math.round(config.maxUploadBytes / 1024 / 1024));
-        return renderUpload(res, {
-          status: 413,
-          error: `That file is larger than the ${maxMb} MB limit.`,
-          values: req.body ?? {},
-        });
-      }
-      if (error.code === 'UNSUPPORTED_AUDIO') {
-        return renderUpload(res, {
-          status: 400,
-          error: 'Choose a supported audio file: MP3, FLAC, WAV, OGG, Opus, M4A, AAC, AIFF or WMA.',
-          values: req.body ?? {},
-        });
-      }
-      return renderUpload(res, {
-        status: 400,
-        error: 'The upload could not be read. Try again with a single audio file.',
-        values: req.body ?? {},
-      });
-    });
-  }
-
-  router.get('/upload', (_req, res) => {
-    renderUpload(res, { status: 200 });
-  });
-
-  router.post('/upload', uploadSingle, csrfCheck, async (req, res, next) => {
-    const tempPath = req.file?.path;
+  async function persistUpload(file, fields, useOverrides) {
+    const tempPath = file.path;
+    let destination = null;
     try {
-      if (!req.file || !tempPath) {
-        return renderUpload(res, {
-          status: 400,
-          error: 'Choose an audio file to upload.',
-          values: req.body ?? {},
-        });
-      }
-
-      const extension = extensionOf(req.file.originalname);
+      const extension = extensionOf(file.originalname);
       const magic = await readFirstBytes(tempPath);
       if (!looksLikeAudio(magic, extension)) {
-        await fsp.rm(tempPath, { force: true });
-        return renderUpload(res, {
-          status: 400,
-          error: 'That file does not look like audio. Choose an MP3, FLAC, WAV, OGG, Opus, M4A, AAC, AIFF or WMA file.',
-          values: req.body ?? {},
-        });
+        throw uploadFailure(
+          'That file does not look like audio. Choose an MP3, FLAC, WAV, OGG, Opus, M4A, AAC, AIFF or WMA file.',
+        );
       }
 
       const [metadata, sha256] = await Promise.all([
@@ -256,54 +249,63 @@ export function createTracksRouter({ db, config }) {
         hashFile(tempPath),
       ]);
 
-      const duplicate = db.prepare('SELECT id FROM tracks WHERE sha256 = ?').get(sha256);
+      const duplicate = db
+        .prepare('SELECT id, title, artist FROM tracks WHERE sha256 = ?')
+        .get(sha256);
       if (duplicate) {
         await fsp.rm(tempPath, { force: true });
-        return res.redirect(`/tracks/${duplicate.id}?notice=already-here`);
+        return {
+          duplicate: true,
+          trackId: duplicate.id,
+          title: duplicate.title,
+          artist: duplicate.artist,
+          url: `/tracks/${duplicate.id}`,
+        };
       }
 
-      const originalName = safeDownloadName(req.file.originalname, extension);
+      const originalName = safeDownloadName(file.originalname, extension);
       const baseName = path.basename(originalName, path.extname(originalName));
       const title =
-        cleanText(req.body.title, 200) || metadata.title || cleanText(baseName, 200) || 'Untitled';
-      const artist = cleanText(req.body.artist, 200) || metadata.artist || 'Unknown artist';
-      const album = cleanText(req.body.album, 200) || metadata.album || null;
-      const genre = cleanText(req.body.genre, 120) || metadata.genre || null;
-      const uploaderName = cleanText(req.body.uploader_name, 60) || null;
+        (useOverrides ? cleanText(fields.title, 200) : '') ||
+        metadata.title ||
+        cleanText(baseName, 200) ||
+        'Untitled';
+      const artist =
+        (useOverrides ? cleanText(fields.artist, 200) : '') ||
+        metadata.artist ||
+        'Unknown artist';
+      const album = (useOverrides ? cleanText(fields.album, 200) : '') || metadata.album || null;
+      const genre = (useOverrides ? cleanText(fields.genre, 120) : '') || metadata.genre || null;
+      const uploaderName = cleanText(fields.uploader_name, 60) || null;
 
       const storedName = `${crypto.randomUUID()}.${extension}`;
-      const destination = path.join(config.uploadsDir, storedName);
+      destination = path.join(config.uploadsDir, storedName);
       await fsp.rename(tempPath, destination);
 
-      let trackId;
-      try {
-        const result = db
-          .prepare(
-            `INSERT INTO tracks
-               (uploader_name, title, artist, album, genre, release_year, duration_sec,
-                original_name, stored_name, mime_type, size_bytes, sha256, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          )
-          .run(
-            uploaderName,
-            title,
-            artist,
-            album,
-            genre,
-            metadata.year,
-            metadata.duration,
-            originalName,
-            storedName,
-            mimeForExtension(extension),
-            req.file.size,
-            sha256,
-            new Date().toISOString(),
-          );
-        trackId = Number(result.lastInsertRowid);
-      } catch (error) {
-        await fsp.rm(destination, { force: true });
-        throw error;
-      }
+      const result = db
+        .prepare(
+          `INSERT INTO tracks
+             (uploader_name, title, artist, album, genre, release_year, duration_sec,
+              original_name, stored_name, mime_type, size_bytes, sha256, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          uploaderName,
+          title,
+          artist,
+          album,
+          genre,
+          metadata.year,
+          metadata.duration,
+          originalName,
+          storedName,
+          mimeForExtension(extension),
+          file.size,
+          sha256,
+          new Date().toISOString(),
+        );
+
+      const trackId = Number(result.lastInsertRowid);
 
       if (metadata.picture) {
         const coverName = `${crypto.randomUUID()}.${metadata.picture.extension}`;
@@ -317,11 +319,214 @@ export function createTracksRouter({ db, config }) {
         }
       }
 
-      return res.redirect(`/tracks/${trackId}?notice=uploaded`);
+      return { duplicate: false, trackId, title, artist, url: `/tracks/${trackId}` };
     } catch (error) {
-      if (tempPath) fsp.rm(tempPath, { force: true }).catch(() => {});
+      if (destination) await fsp.rm(destination, { force: true }).catch(() => {});
+      await fsp.rm(tempPath, { force: true }).catch(() => {});
+      throw error;
+    }
+  }
+
+  function uploadFiles(req, res, next) {
+    upload.array('audio', config.maxFilesPerUpload)(req, res, (error) => {
+      if (!error) return next();
+
+      const json = wantsJson(req);
+      if (error.status === 403) {
+        removeTempFiles(req.files).catch(() => {});
+        if (json) {
+          return res.status(403).json({
+            ok: false,
+            error: 'Your security token was missing or expired. Reload the page and try again.',
+          });
+        }
+        return next(error);
+      }
+
+      let status = 400;
+      let message = 'The upload could not be read. Try again with audio files.';
+      if (error.code === 'LIMIT_FILE_SIZE') {
+        const maxMb = Math.max(1, Math.round(config.maxUploadBytes / 1024 / 1024));
+        status = 413;
+        message = `That file is larger than the ${maxMb} MB limit.`;
+      } else if (
+        error.code === 'LIMIT_FILE_COUNT' ||
+        error.code === 'LIMIT_UNEXPECTED_FILE'
+      ) {
+        message = `You can upload up to ${config.maxFilesPerUpload} files at once.`;
+      } else if (error.code === 'UNSUPPORTED_AUDIO') {
+        message =
+          'Choose supported audio files: MP3, FLAC, WAV, OGG, Opus, M4A, AAC, AIFF or WMA.';
+      }
+
+      removeTempFiles(req.files).catch(() => {});
+      if (json) return res.status(status).json({ ok: false, error: message });
+      return renderUpload(res, { status, error: message, values: req.body ?? {} });
+    });
+  }
+
+  router.get('/upload', (_req, res) => {
+    renderUpload(res, { status: 200 });
+  });
+
+  router.post('/upload', uploadFiles, async (req, res, next) => {
+    const files = Array.isArray(req.files) ? req.files : [];
+    const json = wantsJson(req);
+
+    try {
+      if (!isValidCsrf(req)) {
+        await removeTempFiles(files);
+        const message = 'Your security token was missing or expired. Reload the page and try again.';
+        if (json) return res.status(403).json({ ok: false, error: message });
+        const error = new Error(message);
+        error.status = 403;
+        error.title = 'Request expired';
+        error.hint = 'Go back, reload the page and try again.';
+        return next(error);
+      }
+
+      if (files.length === 0) {
+        const message = 'Choose at least one audio file to upload.';
+        if (json) return res.status(400).json({ ok: false, error: message });
+        return renderUpload(res, { status: 400, error: message, values: req.body ?? {} });
+      }
+
+      if (json && files.length > 1) {
+        await removeTempFiles(files);
+        return res.status(400).json({
+          ok: false,
+          error: 'Send one audio file per JSON request.',
+        });
+      }
+
+      if (json) {
+        const file = files[0];
+        try {
+          const result = await persistUpload(file, req.body ?? {}, true);
+          return res.json({
+            ok: true,
+            file: file.originalname,
+            duplicate: result.duplicate,
+            track: {
+              id: result.trackId,
+              title: result.title,
+              artist: result.artist,
+              url: result.url,
+            },
+          });
+        } catch (error) {
+          if (!error.status) console.error('[crate] JSON upload failed:', error);
+          return res.status(error.status || 500).json({
+            ok: false,
+            file: file.originalname,
+            error: error.status ? error.message : 'That upload failed. Try again.',
+          });
+        }
+      }
+
+      const results = [];
+      for (const file of files) {
+        try {
+          const result = await persistUpload(file, req.body ?? {}, files.length === 1);
+          results.push({ file, ok: true, result });
+        } catch (error) {
+          if (!error.status) console.error('[crate] upload failed:', error);
+          results.push({
+            file,
+            ok: false,
+            error: error.status ? error.message : 'Upload failed.',
+          });
+        }
+      }
+
+      const successes = results.filter((entry) => entry.ok);
+      const failures = results.filter((entry) => !entry.ok);
+
+      if (failures.length > 0) {
+        const details = failures
+          .map((entry) => `${entry.file.originalname}: ${entry.error}`)
+          .join(' ');
+        const message = `Uploaded ${successes.length} of ${results.length} files. ${details}`;
+        return renderUpload(res, { status: 400, error: message, values: req.body ?? {} });
+      }
+
+      if (successes.length === 1) {
+        const result = successes[0].result;
+        return res.redirect(
+          `/tracks/${result.trackId}?notice=${result.duplicate ? 'already-here' : 'uploaded'}`,
+        );
+      }
+
+      return res.redirect('/?notice=uploaded-many');
+    } catch (error) {
+      await removeTempFiles(files);
       return next(error);
     }
+  });
+
+  /* ---------------------------------------------------------------- */
+  /* Bulk download                                                    */
+  /* ---------------------------------------------------------------- */
+
+  router.get('/tracks/bulk-download', (req, res, next) => {
+    const requestedIds = String(req.query.ids ?? '')
+      .split(',')
+      .filter((value) => /^\d{1,12}$/.test(value))
+      .map((value) => Number(value));
+    const ids = [...new Set(requestedIds)].slice(0, 200);
+
+    if (ids.length === 0) {
+      return next(
+        new HttpError(400, 'Select at least one track to download.', {
+          title: 'Nothing selected',
+        }),
+      );
+    }
+
+    const placeholders = ids.map(() => '?').join(', ');
+    const rows = db.prepare(`SELECT * FROM tracks WHERE id IN (${placeholders})`).all(...ids);
+    const byId = new Map(rows.map((track) => [track.id, track]));
+    const selected = ids
+      .map((id) => byId.get(id))
+      .filter(Boolean)
+      .filter((track) => {
+        const filePath = path.join(config.uploadsDir, track.stored_name);
+        return path.dirname(filePath) === config.uploadsDir && fs.existsSync(filePath);
+      });
+
+    if (selected.length === 0) {
+      return next(notFound('None of those files are available.'));
+    }
+
+    const updatePlaceholders = selected.map(() => '?').join(', ');
+    db.prepare(
+      `UPDATE tracks SET download_count = download_count + 1 WHERE id IN (${updatePlaceholders})`,
+    ).run(...selected.map((track) => track.id));
+
+    const archive = new ZipArchive({ store: true });
+    res.status(200).set({
+      'Content-Type': 'application/zip',
+      'Content-Disposition': contentDisposition('crate-selection.zip'),
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+
+    archive.on('warning', (error) => {
+      if (error.code !== 'ENOENT') console.warn('[crate] zip warning:', error);
+    });
+    archive.on('error', (error) => {
+      if (!res.headersSent) next(error);
+      else res.destroy(error);
+    });
+    archive.pipe(res);
+
+    const usedNames = new Set();
+    for (const track of selected) {
+      archive.file(path.join(config.uploadsDir, track.stored_name), {
+        name: uniqueArchiveName(track.original_name, usedNames),
+      });
+    }
+    archive.finalize();
   });
 
   /* ---------------------------------------------------------------- */

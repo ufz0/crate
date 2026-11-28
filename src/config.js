@@ -38,6 +38,11 @@ export function loadConfig(overrides = {}) {
     maxUploadBytes:
       overrides.maxUploadBytes ??
       intFrom(env.MAX_UPLOAD_MB, 250, { min: 1, max: 2048 }) * 1024 * 1024,
+    maxFilesPerUpload: intFrom(
+      overrides.maxFilesPerUpload ?? env.MAX_FILES_PER_UPLOAD,
+      10,
+      { min: 1, max: 50 },
+    ),
     maxCoverBytes: 8 * 1024 * 1024,
     pageSize: intFrom(overrides.pageSize ?? env.PAGE_SIZE, 12, { min: 1, max: 60 }),
     secureCookies: boolFrom(overrides.secureCookies ?? env.COOKIE_SECURE, false),

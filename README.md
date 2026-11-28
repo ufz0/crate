@@ -5,6 +5,8 @@ Crate is a small, self-hosted music library built for **downloading**, with a li
 ## What it does
 
 - A public library with search, sorting, pagination and download counts.
+- Multi-file uploads with a live progress row for each file.
+- Shift-click or checkbox selection to download selected tracks together as a ZIP.
 - Public uploads for MP3, FLAC, WAV, OGG, Opus, M4A, AAC, AIFF and WMA files.
 - Reads title, artist, album, genre, year, duration and embedded cover art from tags.
 - Optional display name per upload for attribution. It creates no account and is shown as "Anonymous" when empty.
@@ -15,11 +17,15 @@ Crate is a small, self-hosted music library built for **downloading**, with a li
 
 There is no login, registration, user table, session, password, role, admin area or approval step. The only state-changing form is an upload, and it is protected by a CSRF token.
 
+### Uploading and selecting multiple files
+
+The upload form accepts several files at once (10 by default). The browser uploads them one by one and shows a progress row for each file, including success, duplicate and error states. Tag overrides are only applied to single-file uploads; batch uploads use each file's embedded tags.
+
+In the library, hold Shift while clicking a track row (or tick its checkbox) to select it. A download bar appears above the list and bundles the selection into `crate-selection.zip`.
+
 ### No delete button
 
-Because there are no accounts, there is no owner who could safely delete a file. Crate deliberately has no delete endpoint. To remove a track, delete it from the Docker volume (or use the SQLite database directly). Files that are uploaded are public to stream and download.
-
-## Run it with Docker
+Because there are no accounts, there is no owner who could safely delete a file. Crate deliberately has no delete endpoint. To remove a track, delete it from the Docker volume (or use the SQLite database directly). Files that are uploaded are public to stream and download.## Run it with Docker
 
 Requirements: Docker with Compose v2.
 
@@ -67,6 +73,7 @@ All settings are optional environment variables. Put them in a `.env` file next 
 | --- | --- | --- |
 | `APP_PORT` | `3000` | Host port published by Compose. |
 | `MAX_UPLOAD_MB` | `250` | Maximum size of one uploaded file, in MB. |
+| `MAX_FILES_PER_UPLOAD` | `10` | Maximum number of files in one upload selection. |
 | `PAGE_SIZE` | `12` | Tracks per library page. |
 | `COOKIE_SECURE` | `0` | Set to `1` when the site is served over HTTPS so the CSRF cookie gets the `Secure` flag. |
 
@@ -93,7 +100,7 @@ Run the integration suite (spins up the real HTTP app against a temporary data d
 npm test
 ```
 
-The tests cover anonymous upload, CSRF, upload validation, metadata and cover extraction, download integrity and attachment headers, preview byte-range streaming, search, pagination, duplicate detection, escaping and filename safety, the absence of account routes/tables, and migration from the old account-based database.
+The tests cover anonymous upload, multi-file uploads, per-file JSON results, CSRF, upload validation, metadata and cover extraction, download integrity and attachment headers, preview byte-range streaming, ZIP batch downloads, search, pagination, duplicate detection, escaping and filename safety, the absence of account routes/tables, and migration from the old account-based database.
 
 ## Routes
 
@@ -103,8 +110,9 @@ The tests cover anonymous upload, CSRF, upload validation, metadata and cover ex
 | `GET /tracks/:id` | Track details, preview player and download button. |
 | `GET /tracks/:id/stream` | Inline audio preview with HTTP byte-range support. |
 | `GET /tracks/:id/download` | Original file as `Content-Disposition: attachment`. |
+| `GET /tracks/bulk-download?ids=1,2` | Selected tracks as a ZIP archive. |
 | `GET /tracks/:id/cover` | Embedded cover art, if present. |
-| `GET /upload`, `POST /upload` | Add an audio file. No account needed. |
+| `GET /upload`, `POST /upload` | Add one or more audio files. No account needed. |
 | `GET /healthz` | Container health check. |
 
 `GET /login`, `GET /register`, `GET /account` and `POST /logout` do not exist.
@@ -113,7 +121,8 @@ The tests cover anonymous upload, CSRF, upload validation, metadata and cover ex
 
 - **Express 5** with server-rendered **EJS** pages; no client framework.
 - **better-sqlite3** in WAL mode for track metadata only.
-- **multer** writes uploads to a temporary directory, then the server validates the file signature, extracts tags with **music-metadata**, hashes the bytes for deduplication and moves the file into place.
+- **multer** writes uploads to a temporary directory, then the server validates the file signature, extracts tags with **music-metadata**, hashes the bytes for deduplication and moves the file into place. Batch uploads are processed one file at a time.
+- **archiver** streams selected tracks as an uncompressed ZIP, with duplicate entry names disambiguated.
 - CSRF double-submit tokens on the upload form, HttpOnly + SameSite cookie, a strict Content-Security-Policy, `nosniff` and no inline scripts or styles.
 - Uploaded files are never executed; previews are streamed inline as audio MIME types with `X-Content-Type-Options: nosniff`, while downloads are forced through `Content-Disposition: attachment`.
 
