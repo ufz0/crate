@@ -35,10 +35,16 @@ docker compose up --build -d
 
 Open <http://localhost:3000> and start adding music.
 
-To rebuild and restart in one step, use the setup script. It removes the existing container, rebuilds the image **without Docker's layer cache**, and force-recreates the container. This takes longer, but guarantees that code changes are included. The named data volume is preserved:
+To rebuild and restart in one step, use the setup script. It detects the host's timezone, removes the existing container, rebuilds the image **without Docker's layer cache**, and force-recreates the container. This takes longer, but guarantees that code changes are included. The named data volume is preserved:
 
 ```sh
 ./setup.sh
+```
+
+If you run Compose without the script, pass the server timezone explicitly:
+
+```sh
+TZ=Europe/Vienna docker compose up -d
 ```
 
 If port 3000 is already in use, choose another host port:
@@ -75,6 +81,7 @@ All settings are optional environment variables. Put them in a `.env` file next 
 | `MAX_UPLOAD_MB` | `250` | Maximum size of one uploaded file, in MB. |
 | `MAX_FILES_PER_UPLOAD` | `10` | Maximum number of files in one upload selection. |
 | `PAGE_SIZE` | `12` | Tracks per library page. |
+| `TZ` | host timezone via `setup.sh`, otherwise `UTC` | IANA timezone used for displayed dates, for example `Europe/Vienna`. |
 | `COOKIE_SECURE` | `0` | Set to `1` when the site is served over HTTPS so the CSRF cookie gets the `Secure` flag. |
 
 If you expose Crate to the internet, put it behind HTTPS (Caddy, nginx, Traefik) and set `COOKIE_SECURE=1`.

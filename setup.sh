@@ -21,6 +21,26 @@ if ! docker info >/dev/null 2>&1; then
   exit 1
 fi
 
+# Use the host's IANA timezone for dates inside the container. An explicitly
+# exported TZ takes precedence; otherwise read the host's timezone files.
+if [ -z "${TZ:-}" ]; then
+  if [ -L /etc/localtime ]; then
+    LOCAL_TIME_TARGET="$(readlink /etc/localtime)"
+    case "$LOCAL_TIME_TARGET" in
+      *zoneinfo/*) TZ="${LOCAL_TIME_TARGET#*zoneinfo/}" ;;
+    esac
+  elif [ -f /etc/timezone ]; then
+    TZ="$(tr -d '[:space:]' < /etc/timezone)"
+  fi
+fi
+
+if [ -n "${TZ:-}" ]; then
+  export TZ
+  echo "Using server timezone: $TZ"
+else
+  echo "No host timezone detected; the container will use UTC."
+fi
+
 # Remove the existing container and network if this stack is already present.
 # The named data volume is intentionally left untouched, so uploaded music
 # survives every rebuild. Use "docker compose down -v" to delete the data too.
