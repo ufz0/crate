@@ -131,8 +131,9 @@ export function safeDownloadName(rawName, fallbackExt = 'audio') {
   return name;
 }
 
-export function contentDisposition(filename) {
+export function contentDisposition(filename, disposition = 'attachment') {
   const safe = safeDownloadName(filename);
+  const type = disposition === 'inline' ? 'inline' : 'attachment';
   const ascii = safe
     .normalize('NFKD')
     .replace(/[^\x20-\x7e]/g, '_')
@@ -141,5 +142,5 @@ export function contentDisposition(filename) {
     /['()*]/g,
     (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
   );
-  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+  return `${type}; filename="${ascii}"; filename*=UTF-8''${encoded}`;
 }

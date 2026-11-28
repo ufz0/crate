@@ -44,6 +44,38 @@ function parsePage(raw) {
   return Math.max(1, Number(raw));
 }
 
+/**
+ * Parse a single-range "bytes=" header. Returns null when no range was
+ * requested, false when the range is malformed or unsatisfiable, or
+ * {start, end} for a valid inclusive byte range.
+ */
+function parseByteRange(header, size) {
+  if (typeof header !== 'string' || !header.trim()) return null;
+  if (size <= 0) return false;
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!match) return false;
+
+  const [, rawStart, rawEnd] = match;
+  if (rawStart === '' && rawEnd === '') return false;
+
+  let start;
+  let end;
+  if (rawStart === '') {
+    const suffixLength = Number(rawEnd);
+    if (!Number.isSafeInteger(suffixLength) || suffixLength <= 0) return false;
+    start = Math.max(0, size - suffixLength);
+    end = size - 1;
+  } else {
+    start = Number(rawStart);
+    end = rawEnd === '' ? size - 1 : Math.min(Number(rawEnd), size - 1);
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return false;
+    if (start > end || start >= size) return false;
+  }
+
+  if (start < 0 || end >= size) return false;
+  return { start, end };
+}
+
 async function readFirstBytes(filePath, length = 16) {
   const handle = await fsp.open(filePath, 'r');
   try {
@@ -339,6 +371,62 @@ export function createTracksRouter({ db, config }) {
     });
 
     const stream = fs.createReadStream(filePath);
+    stream.on('error', (error) => {
+      if (!res.headersSent) return next(error);
+      res.destroy(error);
+    });
+    res.on('close', () => stream.destroy());
+    return stream.pipe(res);
+  });
+
+  router.get('/tracks/:id/stream', (req, res, next) => {
+    const id = parseId(req.params.id);
+    if (!id) return next(notFound('That track does not exist.'));
+    const track = selectTrack.get(id);
+    if (!track) return next(notFound('That track does not exist.'));
+
+    const filePath = path.join(config.uploadsDir, track.stored_name);
+    if (path.dirname(filePath) !== config.uploadsDir) {
+      return next(notFound('That file is not available.'));
+    }
+
+    let stat;
+    try {
+      stat = fs.statSync(filePath);
+    } catch {
+      return next(notFound('That file is no longer on disk.'));
+    }
+
+    const total = stat.size;
+    const range = parseByteRange(req.headers.range, total);
+    if (range === false) {
+      return res
+        .status(416)
+        .set({
+          'Content-Range': `bytes */${total}`,
+          'Accept-Ranges': 'bytes',
+          'Cache-Control': 'no-store',
+        })
+        .end();
+    }
+
+    const start = range ? range.start : 0;
+    const end = range ? range.end : Math.max(0, total - 1);
+    const status = range ? 206 : 200;
+    const headers = {
+      'Content-Type': track.mime_type,
+      'Content-Length': String(total === 0 ? 0 : end - start + 1),
+      'Content-Disposition': contentDisposition(track.original_name, 'inline'),
+      'Accept-Ranges': 'bytes',
+      'Cache-Control': 'public, max-age=3600',
+      'X-Content-Type-Options': 'nosniff',
+    };
+    if (range) headers['Content-Range'] = `bytes ${start}-${end}/${total}`;
+    res.status(status).set(headers);
+
+    if (req.method === 'HEAD' || total === 0) return res.end();
+
+    const stream = fs.createReadStream(filePath, { start, end });
     stream.on('error', (error) => {
       if (!res.headersSent) return next(error);
       res.destroy(error);

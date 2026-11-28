@@ -257,7 +257,7 @@ test('library is public, account-free and download-focused', async () => {
   assert.doesNotMatch(html, /href="\/login"/);
   assert.doesNotMatch(html, /href="\/register"/);
   assert.doesNotMatch(html, /<audio[\s>]/i);
-  assert.match(response.headers.get('content-security-policy'), /media-src 'none'/);
+  assert.match(response.headers.get('content-security-policy'), /media-src 'self'/);
   assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
 
   const cookies = response.headers.getSetCookie();
@@ -355,9 +355,10 @@ test('tagged audio is stored with a display name and downloadable as an attachme
   assert.match(trackPage.html, /Uploaded by<\/dt><dd>Alice/);
   assert.match(trackPage.html, /audio\/wav/);
   assert.match(trackPage.html, /Download file/);
-  assert.match(trackPage.html, /This is a download, not a stream/);
-  assert.match(trackPage.html, /No account needed/);
-  assert.doesNotMatch(trackPage.html, /<audio[\s>]/i);
+  assert.match(trackPage.html, /Preview it here, or download the original file/);
+  assert.match(trackPage.html, /<audio class="preview-player"/);
+  assert.match(trackPage.html, new RegExp(`/tracks/${tracks.taggedId}/stream`));
+  assert.match(trackPage.html, /Preview playback depends on your browser/);
   assert.doesNotMatch(trackPage.html, /<dialog/i);
   assert.doesNotMatch(trackPage.html, /Remove file/);
 
@@ -387,7 +388,56 @@ test('tagged audio is stored with a display name and downloadable as an attachme
   assert.match(await refreshed.text(), /<dd>2<\/dd>/);
 });
 
-test('embedded cover art is extracted and served without inline audio', async () => {
+test('preview streams support byte ranges and do not count as downloads', async () => {
+  const size = taggedWav.length;
+
+  const full = await fetch(`${base}/tracks/${tracks.taggedId}/stream`);
+  assert.equal(full.status, 200);
+  assert.equal(full.headers.get('content-type'), 'audio/wav');
+  assert.equal(full.headers.get('accept-ranges'), 'bytes');
+  assert.match(full.headers.get('content-disposition'), /^inline;/);
+  assert.doesNotMatch(full.headers.get('content-disposition'), /^attachment/);
+  const fullBytes = Buffer.from(await full.arrayBuffer());
+  assert.equal(fullBytes.length, size);
+  assert.ok(fullBytes.equals(taggedWav), 'full preview stream should match the upload');
+
+  const partial = await fetch(`${base}/tracks/${tracks.taggedId}/stream`, {
+    headers: { range: 'bytes=10-109' },
+  });
+  assert.equal(partial.status, 206);
+  assert.equal(partial.headers.get('content-range'), `bytes 10-109/${size}`);
+  assert.equal(partial.headers.get('content-length'), '100');
+  const partialBytes = Buffer.from(await partial.arrayBuffer());
+  assert.equal(partialBytes.length, 100);
+  assert.ok(partialBytes.equals(taggedWav.subarray(10, 110)));
+
+  const suffix = await fetch(`${base}/tracks/${tracks.taggedId}/stream`, {
+    headers: { range: 'bytes=-16' },
+  });
+  assert.equal(suffix.status, 206);
+  assert.equal(suffix.headers.get('content-range'), `bytes ${size - 16}-${size - 1}/${size}`);
+  const suffixBytes = Buffer.from(await suffix.arrayBuffer());
+  assert.ok(suffixBytes.equals(taggedWav.subarray(size - 16)));
+
+  const openEnded = await fetch(`${base}/tracks/${tracks.taggedId}/stream`, {
+    headers: { range: 'bytes=0-' },
+  });
+  assert.equal(openEnded.status, 206);
+  assert.equal(openEnded.headers.get('content-range'), `bytes 0-${size - 1}/${size}`);
+  await openEnded.arrayBuffer();
+
+  const invalid = await fetch(`${base}/tracks/${tracks.taggedId}/stream`, {
+    headers: { range: 'bytes=999999-' },
+  });
+  assert.equal(invalid.status, 416);
+  assert.equal(invalid.headers.get('content-range'), `bytes */${size}`);
+  assert.equal((await invalid.arrayBuffer()).byteLength, 0);
+
+  const page = await fetch(`${base}/tracks/${tracks.taggedId}`);
+  assert.match(await page.text(), /<dd>2<\/dd>/);
+});
+
+test('embedded cover art is extracted and served', async () => {
   const csrf = await visitor.csrfFrom('/upload');
   const upload = await visitor.postMultipart(
     '/upload',
@@ -585,6 +635,9 @@ test('unknown pages and tracks return 404', async () => {
 
   const missingDownload = await fetch(`${base}/tracks/999999/download`);
   assert.equal(missingDownload.status, 404);
+
+  const missingStream = await fetch(`${base}/tracks/999999/stream`);
+  assert.equal(missingStream.status, 404);
 });
 
 test('the database and files live under the configured data directory', () => {

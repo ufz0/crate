@@ -24,7 +24,19 @@
         <span class="button-note"><%= formatBytes(track.size_bytes) %></span>
       </a>
     </div>
-    <p class="detail-note">This is a download, not a stream. The original file is sent to your device. No account needed.</p>
+    <p class="detail-note">Preview it here, or download the original file. No account needed.</p>
+
+    <div class="preview" id="preview">
+      <div class="preview-head">
+        <span class="preview-title">Preview</span>
+        <span class="preview-note">Streamed from Crate</span>
+      </div>
+      <audio class="preview-player" controls preload="metadata" controlslist="nodownload" aria-label="Preview of <%= track.title %>">
+        <source src="/tracks/<%= track.id %>/stream" type="<%= track.mime_type %>">
+        Your browser cannot preview this file. Use the download button above.
+      </audio>
+      <p class="preview-hint">Preview playback depends on your browser. Downloading gives you the original file.</p>
+    </div>
 
     <dl class="meta-table">
       <% if (track.album) { %>
