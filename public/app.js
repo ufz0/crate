@@ -226,11 +226,24 @@
     trackRows.forEach(function (row) {
       var id = row.getAttribute('data-track-id');
       row.addEventListener(
+        'mousedown',
+        function (event) {
+          if (!event.shiftKey) return;
+          // Stop the browser from starting a text selection when Shift is held.
+          event.preventDefault();
+        },
+        true,
+      );
+      row.addEventListener(
         'click',
         function (event) {
           if (!event.shiftKey) return;
           event.preventDefault();
           event.stopPropagation();
+          if (window.getSelection) {
+            var selection = window.getSelection();
+            if (selection && selection.removeAllRanges) selection.removeAllRanges();
+          }
           setTrackSelected(id, !selectedTracks.has(id));
         },
         true,
