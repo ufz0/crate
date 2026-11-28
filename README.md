@@ -1,24 +1,31 @@
 # Crate
 
-Crate is a small, self-hosted music library built for **downloading**, not streaming. There are no accounts, no sign-in and no permission system: anyone can upload a file and anyone can download one.
+Crate is a small, self-hosted music library built for **downloading**, with a lightweight in-browser preview. There are no accounts, no sign-in and no permission system: anyone can upload a file, preview it, and download it.
 
 ## What it does
 
 - A public library with search, sorting, pagination and download counts.
+- Multi-file uploads with a live progress row for each file.
+- Shift-click selection to download selected tracks together as a ZIP.
 - Public uploads for MP3, FLAC, WAV, OGG, Opus, M4A, AAC, AIFF and WMA files.
 - Reads title, artist, album, genre, year, duration and embedded cover art from tags.
 - Optional display name per upload for attribution. It creates no account and is shown as "Anonymous" when empty.
-- Serves the **original file as an attachment** with the correct name and MIME type. There is no player and no range/streaming support.
+- A native browser preview player backed by HTTP byte-range streaming.
+- Serves the **original file as an attachment** with the correct name and MIME type when downloaded.
 - Light and dark themes, keyboard-friendly UI, mobile navigation.
 - SQLite database plus flat-file storage in one data directory.
 
 There is no login, registration, user table, session, password, role, admin area or approval step. The only state-changing form is an upload, and it is protected by a CSRF token.
 
+### Uploading and selecting multiple files
+
+The upload form accepts several files at once (10 by default). The browser uploads them one by one and shows a progress row for each file, including success, duplicate and error states. Tag overrides are only applied to single-file uploads; batch uploads use each file's embedded tags.
+
+In the library, hold Shift while clicking a track row to select it. A download bar appears above the list and bundles the selection into `crate-selection.zip`.
+
 ### No delete button
 
-Because there are no accounts, there is no owner who could safely delete a file. Crate deliberately has no delete endpoint. To remove a track, delete it from the Docker volume (or use the SQLite database directly). Files that are uploaded are public to download.
-
-## Run it with Docker
+Because there are no accounts, there is no owner who could safely delete a file. Crate deliberately has no delete endpoint. To remove a track, delete it from the Docker volume (or use the SQLite database directly). Files that are uploaded are public to stream and download.## Run it with Docker
 
 Requirements: Docker with Compose v2.
 
@@ -66,6 +73,7 @@ All settings are optional environment variables. Put them in a `.env` file next 
 | --- | --- | --- |
 | `APP_PORT` | `3000` | Host port published by Compose. |
 | `MAX_UPLOAD_MB` | `250` | Maximum size of one uploaded file, in MB. |
+| `MAX_FILES_PER_UPLOAD` | `10` | Maximum number of files in one upload selection. |
 | `PAGE_SIZE` | `12` | Tracks per library page. |
 | `COOKIE_SECURE` | `0` | Set to `1` when the site is served over HTTPS so the CSRF cookie gets the `Secure` flag. |
 
@@ -92,17 +100,19 @@ Run the integration suite (spins up the real HTTP app against a temporary data d
 npm test
 ```
 
-The tests cover anonymous upload, CSRF, upload validation, metadata and cover extraction, download integrity and attachment headers, search, pagination, duplicate detection, escaping and filename safety, the absence of account routes/tables, and migration from the old account-based database.
+The tests cover anonymous upload, multi-file uploads, per-file JSON results, CSRF, upload validation, metadata and cover extraction, download integrity and attachment headers, preview byte-range streaming, ZIP batch downloads, search, pagination, duplicate detection, escaping and filename safety, the absence of account routes/tables, and migration from the old account-based database.
 
 ## Routes
 
 | Route | Description |
 | --- | --- |
 | `GET /` | Library with search, sort and pagination. |
-| `GET /tracks/:id` | Track details and download button. |
+| `GET /tracks/:id` | Track details, preview player and download button. |
+| `GET /tracks/:id/stream` | Inline audio preview with HTTP byte-range support. |
 | `GET /tracks/:id/download` | Original file as `Content-Disposition: attachment`. |
+| `GET /tracks/bulk-download?ids=1,2` | Selected tracks as a ZIP archive. |
 | `GET /tracks/:id/cover` | Embedded cover art, if present. |
-| `GET /upload`, `POST /upload` | Add an audio file. No account needed. |
+| `GET /upload`, `POST /upload` | Add one or more audio files. No account needed. |
 | `GET /healthz` | Container health check. |
 
 `GET /login`, `GET /register`, `GET /account` and `POST /logout` do not exist.
@@ -111,9 +121,10 @@ The tests cover anonymous upload, CSRF, upload validation, metadata and cover ex
 
 - **Express 5** with server-rendered **EJS** pages; no client framework.
 - **better-sqlite3** in WAL mode for track metadata only.
-- **multer** writes uploads to a temporary directory, then the server validates the file signature, extracts tags with **music-metadata**, hashes the bytes for deduplication and moves the file into place.
+- **multer** writes uploads to a temporary directory, then the server validates the file signature, extracts tags with **music-metadata**, hashes the bytes for deduplication and moves the file into place. Batch uploads are processed one file at a time.
+- **archiver** streams selected tracks as an uncompressed ZIP, with duplicate entry names disambiguated.
 - CSRF double-submit tokens on the upload form, HttpOnly + SameSite cookie, a strict Content-Security-Policy, `nosniff` and no inline scripts or styles.
-- Uploaded files are never executed or served inline; downloads are forced through `Content-Disposition: attachment` with `X-Content-Type-Options: nosniff`.
+- Uploaded files are never executed; previews are streamed inline as audio MIME types with `X-Content-Type-Options: nosniff`, while downloads are forced through `Content-Disposition: attachment`.
 
 ### Data layout
 
@@ -138,6 +149,7 @@ Crate v2 migrates an existing v1 database automatically on startup:
 ## Known limitations
 
 - No delete endpoint or moderation UI; remove files from the data volume.
-- Every file is public to download; do not use this for private material.
+- Every file is public to stream and download; do not use this for private material.
+- Preview support depends on the browser's audio codecs. MP3 and WAV are widely supported; FLAC, OGG, M4A and WMA vary.
 - Upload size and disk space are bounded only by configuration and the host.
 - Files are served from local disk, so run a single app instance against one volume.

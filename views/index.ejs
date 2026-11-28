@@ -3,7 +3,7 @@
 <section class="page-head">
   <div class="page-head-copy">
     <h1 class="page-title">The shared crate</h1>
-    <p class="page-lede">An open shelf of music files. No accounts, no sign-in. Add a file, or take one home.</p>
+    <p class="page-lede">An open shelf of music files. No accounts, no sign-in. Preview a track, or take the original home.</p>
   </div>
   <div class="page-actions">
     <a class="button button--primary" href="/upload">
@@ -61,6 +61,15 @@
     <% } %>
   </div>
 <% } else { %>
+  <div class="bulk-bar" data-bulk-bar aria-live="polite" hidden>
+    <span class="bulk-count"><strong data-bulk-count>0</strong> selected</span>
+    <div class="bulk-actions">
+      <a class="button button--primary button--sm" href="/tracks/bulk-download" data-bulk-download>Download selected</a>
+      <button class="button button--ghost button--sm" type="button" data-bulk-clear>Clear</button>
+    </div>
+  </div>
+  <p class="selection-hint">Shift-click a track to select it for a batched download.</p>
+
   <div class="track-list-head" aria-hidden="true">
     <span>Track</span>
     <span>Album</span>

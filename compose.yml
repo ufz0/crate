@@ -15,6 +15,7 @@ services:
       HOST: 0.0.0.0
       DATA_DIR: /data
       MAX_UPLOAD_MB: "${MAX_UPLOAD_MB:-250}"
+      MAX_FILES_PER_UPLOAD: "${MAX_FILES_PER_UPLOAD:-10}"
       PAGE_SIZE: "${PAGE_SIZE:-12}"
       COOKIE_SECURE: "${COOKIE_SECURE:-0}"
     volumes:

@@ -9,6 +9,7 @@ import { formatBytes, formatDate, formatDuration, formatNumber } from './format.
 
 const NOTICES = {
   uploaded: { kind: 'success', text: 'The file is in the crate.' },
+  'uploaded-many': { kind: 'success', text: 'The files are in the crate.' },
   'already-here': { kind: 'info', text: 'That exact file was already in the crate.' },
 };
 
@@ -48,7 +49,7 @@ export function createApp(overrides = {}) {
     res.set({
       'Content-Security-Policy':
         "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; " +
-        "form-action 'self'; img-src 'self' data:; media-src 'none'; " +
+        "form-action 'self'; img-src 'self' data:; media-src 'self'; " +
         "style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'self'",
       'X-Content-Type-Options': 'nosniff',
       'X-Frame-Options': 'DENY',

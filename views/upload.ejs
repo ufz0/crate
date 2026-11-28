@@ -2,8 +2,8 @@
 
 <section class="page-head">
   <div class="page-head-copy">
-    <h1 class="page-title">Add a file</h1>
-    <p class="page-lede">No account needed. Drop in an audio file; Crate reads its tags and cover art, then puts it on the shelf for anyone to download.</p>
+    <h1 class="page-title">Add files</h1>
+    <p class="page-lede">No account needed. Add up to <%= maxFiles %> audio files at once; Crate reads their tags and cover art, then puts them on the shelf for anyone to preview or download.</p>
   </div>
 </section>
 
@@ -16,16 +16,16 @@
   </div>
 <% } %>
 
-<form class="form-card" method="post" action="/upload" enctype="multipart/form-data">
+<form class="form-card" method="post" action="/upload" enctype="multipart/form-data" data-upload-form data-max-files="<%= maxFiles %>">
   <input type="hidden" name="_csrf" value="<%= csrfToken %>">
 
   <div class="dropzone" data-dropzone>
-    <input class="visually-hidden" id="audio" name="audio" type="file" accept="<%= supported.map((ext) => `.${ext}`).join(',') %>" data-file-input required>
+    <input class="visually-hidden" id="audio" name="audio" type="file" accept="<%= supported.map((ext) => `.${ext}`).join(',') %>" data-file-input multiple required>
     <label class="dropzone-inner" for="audio">
       <span class="dropzone-icon"><%- include('partials/icons', { name: 'upload' }) %></span>
-      <span class="dropzone-title">Choose an audio file</span>
-      <span class="dropzone-hint">MP3, FLAC, WAV, OGG, Opus, M4A, AAC, AIFF or WMA, up to <%= maxUploadMb %> MB</span>
-      <span class="dropzone-file" data-file-name>No file chosen</span>
+      <span class="dropzone-title">Choose audio files</span>
+      <span class="dropzone-hint">MP3, FLAC, WAV, OGG, Opus, M4A, AAC, AIFF or WMA. Up to <%= maxFiles %> files, <%= maxUploadMb %> MB each.</span>
+      <span class="dropzone-file" data-file-name>No files chosen</span>
     </label>
   </div>
 
@@ -33,13 +33,14 @@
     <div class="field">
       <label for="uploader_name">Your name <span class="field-optional">(optional)</span></label>
       <input class="input" id="uploader_name" name="uploader_name" type="text" maxlength="60" value="<%= values.uploader_name || '' %>" placeholder="Shown as Anonymous if left empty">
-      <p class="field-help">For attribution on the track page. This does not create an account.</p>
+      <p class="field-help">For attribution on the track pages. This does not create an account.</p>
     </div>
   </div>
 
-  <fieldset class="tag-fields">
+  <fieldset class="tag-fields" data-tag-fields>
     <legend>Tags</legend>
-    <p class="field-help">Crate reads these from the file when they are present. Anything you type here wins.</p>
+    <p class="field-help">Crate reads these from each file when they are present. Anything you type here wins for a single-file upload.</p>
+    <p class="field-help upload-multi-hint" data-multi-hint hidden>Tag overrides apply to one file only. With multiple files selected, each file's own tags are used.</p>
     <div class="form-grid">
       <div class="field">
         <label for="title">Title</label>
@@ -62,13 +63,24 @@
 
   <div class="form-actions">
     <a class="button button--ghost" href="/">Cancel</a>
-    <button class="button button--primary" type="submit">
+    <button class="button button--primary" type="submit" data-upload-submit>
       <%- include('partials/icons', { name: 'plus' }) %>
       Add to crate
     </button>
   </div>
 </form>
 
-<p class="page-note">Files are public and served as downloads. Crate has no player, no streams and no accounts.</p>
+<section class="upload-panel" data-upload-queue aria-labelledby="upload-queue-title" hidden>
+  <div class="upload-panel-head">
+    <div>
+      <h2 id="upload-queue-title">Upload progress</h2>
+      <p class="upload-summary" data-upload-summary role="status" aria-live="polite">Waiting to start</p>
+    </div>
+    <button class="button button--ghost button--sm" type="button" data-upload-close hidden>Dismiss</button>
+  </div>
+  <ul class="upload-queue" data-upload-rows></ul>
+</section>
+
+<p class="page-note">Files are public. Anyone can preview or download them. Crate has no accounts.</p>
 
 <%- include('partials/foot') %>

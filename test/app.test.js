@@ -4,6 +4,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
+import AdmZip from 'adm-zip';
 import { createApp } from '../src/app.js';
 
 /* ------------------------------------------------------------------ */
@@ -195,17 +196,20 @@ class Client {
     return extractCsrf(html);
   }
 
-  async postMultipart(pathname, fields, file) {
+  async postMultipart(pathname, fields, files, options = {}) {
     const form = new FormData();
     for (const [name, value] of Object.entries(fields)) form.append(name, value);
-    if (file) {
+    const list = Array.isArray(files) ? files : files ? [files] : [];
+    for (const file of list) {
       form.append(
         'audio',
         new Blob([file.buffer], { type: file.type ?? 'audio/wav' }),
         file.name,
       );
     }
-    return this.request(pathname, { method: 'POST', body: form });
+    const headers = {};
+    if (options.json) headers.accept = 'application/json';
+    return this.request(pathname, { method: 'POST', body: form, headers });
   }
 }
 
@@ -257,7 +261,7 @@ test('library is public, account-free and download-focused', async () => {
   assert.doesNotMatch(html, /href="\/login"/);
   assert.doesNotMatch(html, /href="\/register"/);
   assert.doesNotMatch(html, /<audio[\s>]/i);
-  assert.match(response.headers.get('content-security-policy'), /media-src 'none'/);
+  assert.match(response.headers.get('content-security-policy'), /media-src 'self'/);
   assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
 
   const cookies = response.headers.getSetCookie();
@@ -277,7 +281,9 @@ test('upload page is public and account routes are gone', async () => {
   assert.equal(upload.response.status, 200);
   assert.match(upload.html, /No account needed/);
   assert.match(upload.html, /name="uploader_name"/);
-  assert.match(upload.html, /name="audio"/);
+  assert.match(upload.html, /name="audio"[^>]*multiple/);
+  assert.match(upload.html, /data-upload-form/);
+  assert.match(upload.html, /data-upload-queue/);
   assert.doesNotMatch(upload.html, /type="password"/);
   assert.doesNotMatch(upload.html, /href="\/login"/);
 
@@ -319,7 +325,7 @@ test('upload rejects missing CSRF tokens, unsupported types, fake audio and over
 
   const missingFile = await visitor.postMultipart('/upload', { _csrf: csrf });
   assert.equal(missingFile.status, 400);
-  assert.match(await missingFile.text(), /Choose an audio file/);
+  assert.match(await missingFile.text(), /Choose at least one audio file/);
 
   const tooLarge = await visitor.postMultipart(
     '/upload',
@@ -355,9 +361,10 @@ test('tagged audio is stored with a display name and downloadable as an attachme
   assert.match(trackPage.html, /Uploaded by<\/dt><dd>Alice/);
   assert.match(trackPage.html, /audio\/wav/);
   assert.match(trackPage.html, /Download file/);
-  assert.match(trackPage.html, /This is a download, not a stream/);
-  assert.match(trackPage.html, /No account needed/);
-  assert.doesNotMatch(trackPage.html, /<audio[\s>]/i);
+  assert.match(trackPage.html, /Preview it here, or download the original file/);
+  assert.match(trackPage.html, /<audio class="preview-player"/);
+  assert.match(trackPage.html, new RegExp(`/tracks/${tracks.taggedId}/stream`));
+  assert.match(trackPage.html, /Preview playback depends on your browser/);
   assert.doesNotMatch(trackPage.html, /<dialog/i);
   assert.doesNotMatch(trackPage.html, /Remove file/);
 
@@ -387,7 +394,56 @@ test('tagged audio is stored with a display name and downloadable as an attachme
   assert.match(await refreshed.text(), /<dd>2<\/dd>/);
 });
 
-test('embedded cover art is extracted and served without inline audio', async () => {
+test('preview streams support byte ranges and do not count as downloads', async () => {
+  const size = taggedWav.length;
+
+  const full = await fetch(`${base}/tracks/${tracks.taggedId}/stream`);
+  assert.equal(full.status, 200);
+  assert.equal(full.headers.get('content-type'), 'audio/wav');
+  assert.equal(full.headers.get('accept-ranges'), 'bytes');
+  assert.match(full.headers.get('content-disposition'), /^inline;/);
+  assert.doesNotMatch(full.headers.get('content-disposition'), /^attachment/);
+  const fullBytes = Buffer.from(await full.arrayBuffer());
+  assert.equal(fullBytes.length, size);
+  assert.ok(fullBytes.equals(taggedWav), 'full preview stream should match the upload');
+
+  const partial = await fetch(`${base}/tracks/${tracks.taggedId}/stream`, {
+    headers: { range: 'bytes=10-109' },
+  });
+  assert.equal(partial.status, 206);
+  assert.equal(partial.headers.get('content-range'), `bytes 10-109/${size}`);
+  assert.equal(partial.headers.get('content-length'), '100');
+  const partialBytes = Buffer.from(await partial.arrayBuffer());
+  assert.equal(partialBytes.length, 100);
+  assert.ok(partialBytes.equals(taggedWav.subarray(10, 110)));
+
+  const suffix = await fetch(`${base}/tracks/${tracks.taggedId}/stream`, {
+    headers: { range: 'bytes=-16' },
+  });
+  assert.equal(suffix.status, 206);
+  assert.equal(suffix.headers.get('content-range'), `bytes ${size - 16}-${size - 1}/${size}`);
+  const suffixBytes = Buffer.from(await suffix.arrayBuffer());
+  assert.ok(suffixBytes.equals(taggedWav.subarray(size - 16)));
+
+  const openEnded = await fetch(`${base}/tracks/${tracks.taggedId}/stream`, {
+    headers: { range: 'bytes=0-' },
+  });
+  assert.equal(openEnded.status, 206);
+  assert.equal(openEnded.headers.get('content-range'), `bytes 0-${size - 1}/${size}`);
+  await openEnded.arrayBuffer();
+
+  const invalid = await fetch(`${base}/tracks/${tracks.taggedId}/stream`, {
+    headers: { range: 'bytes=999999-' },
+  });
+  assert.equal(invalid.status, 416);
+  assert.equal(invalid.headers.get('content-range'), `bytes */${size}`);
+  assert.equal((await invalid.arrayBuffer()).byteLength, 0);
+
+  const page = await fetch(`${base}/tracks/${tracks.taggedId}`);
+  assert.match(await page.text(), /<dd>2<\/dd>/);
+});
+
+test('embedded cover art is extracted and served', async () => {
   const csrf = await visitor.csrfFrom('/upload');
   const upload = await visitor.postMultipart(
     '/upload',
@@ -540,6 +596,131 @@ test('library pagination works with the configured page size', async () => {
   assert.doesNotMatch(secondPage.html, /Next<\/a>/);
 });
 
+test('JSON uploads return a per-file result for the progress UI', async () => {
+  const jsonWav = makeWav({
+    title: 'JSON Upload',
+    artist: 'JSON Artist',
+    frequency: 720,
+  });
+  const csrf = await visitor.csrfFrom('/upload');
+
+  const upload = await visitor.postMultipart(
+    '/upload',
+    {
+      _csrf: csrf,
+      uploader_name: 'JSON Tester',
+      title: 'JSON Override',
+    },
+    { buffer: jsonWav, name: 'json-upload.wav' },
+    { json: true },
+  );
+
+  assert.equal(upload.status, 200);
+  assert.equal(upload.headers.get('content-type'), 'application/json; charset=utf-8');
+  const payload = await upload.json();
+  assert.equal(payload.ok, true);
+  assert.equal(payload.duplicate, false);
+  assert.match(payload.track.url, /^\/tracks\/\d+$/);
+  assert.equal(payload.track.title, 'JSON Override');
+  const page = await fetch(`${base}${payload.track.url}`);
+  assert.match(await page.text(), /JSON Override/);
+
+  const duplicate = await visitor.postMultipart(
+    '/upload',
+    { _csrf: csrf, uploader_name: 'JSON Tester' },
+    { buffer: jsonWav, name: 'same-json-upload.wav' },
+    { json: true },
+  );
+  const duplicatePayload = await duplicate.json();
+  assert.equal(duplicate.status, 200);
+  assert.equal(duplicatePayload.ok, true);
+  assert.equal(duplicatePayload.duplicate, true);
+  assert.equal(duplicatePayload.track.url, payload.track.url);
+});
+
+test('multiple files can be uploaded in one form submission', async () => {
+  const multiOne = makeWav({ title: 'Batch One', artist: 'Batch Artist', frequency: 740 });
+  const multiTwo = makeWav({ title: 'Batch Two', artist: 'Batch Artist', frequency: 760 });
+  const csrf = await visitor.csrfFrom('/upload');
+
+  const upload = await visitor.postMultipart(
+    '/upload',
+    {
+      _csrf: csrf,
+      uploader_name: 'Batch Tester',
+      title: 'This override must be ignored for multi-upload',
+    },
+    [
+      { buffer: multiOne, name: 'batch-one.wav' },
+      { buffer: multiTwo, name: 'batch-two.wav' },
+    ],
+  );
+
+  assert.equal(upload.status, 302);
+  assert.equal(upload.headers.get('location'), '/?notice=uploaded-many');
+
+  const batchTracks = bundle.db
+    .prepare(
+      "SELECT title FROM tracks WHERE uploader_name = 'Batch Tester' ORDER BY id ASC",
+    )
+    .all()
+    .map((row) => row.title);
+  assert.deepEqual(batchTracks, ['Batch One', 'Batch Two']);
+
+  const notice = await fetch(`${base}/?notice=uploaded-many`);
+  assert.match(await notice.text(), /The files are in the crate/);
+});
+
+test('selected tracks download together as a zip archive', async () => {
+  const first = bundle.db
+    .prepare('SELECT download_count FROM tracks WHERE id = ?')
+    .get(tracks.taggedId).download_count;
+  const second = bundle.db
+    .prepare('SELECT download_count FROM tracks WHERE id = ?')
+    .get(tracks.coverId).download_count;
+
+  const response = await fetch(
+    `${base}/tracks/bulk-download?ids=${tracks.taggedId},${tracks.coverId}`,
+  );
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('content-type'), 'application/zip');
+  assert.match(response.headers.get('content-disposition'), /^attachment;/);
+  assert.match(response.headers.get('content-disposition'), /crate-selection\.zip/);
+
+  const zip = new AdmZip(Buffer.from(await response.arrayBuffer()));
+  const entries = new Map(zip.getEntries().map((entry) => [entry.entryName, entry.getData()]));
+  assert.deepEqual([...entries.keys()].sort(), ['cover-fixture.mp3', 'tagged.wav']);
+  assert.ok(entries.get('tagged.wav').equals(taggedWav));
+  assert.ok(entries.get('cover-fixture.mp3').equals(coverMp3));
+
+  const updatedFirst = bundle.db
+    .prepare('SELECT download_count FROM tracks WHERE id = ?')
+    .get(tracks.taggedId).download_count;
+  const updatedSecond = bundle.db
+    .prepare('SELECT download_count FROM tracks WHERE id = ?')
+    .get(tracks.coverId).download_count;
+  assert.equal(updatedFirst, first + 1);
+  assert.equal(updatedSecond, second + 1);
+
+  const library = await fetch(`${base}/`);
+  const html = await library.text();
+  assert.match(html, /data-bulk-bar/);
+  assert.match(html, /data-bulk-download/);
+  assert.match(html, /Shift-click a track/);
+});
+
+test('bulk download rejects empty or unknown selections', async () => {
+  const empty = await fetch(`${base}/tracks/bulk-download`);
+  assert.equal(empty.status, 400);
+  assert.match(await empty.text(), /Select at least one track/);
+
+  const invalid = await fetch(`${base}/tracks/bulk-download?ids=abc,xyz`);
+  assert.equal(invalid.status, 400);
+
+  const missing = await fetch(`${base}/tracks/bulk-download?ids=999999`);
+  assert.equal(missing.status, 404);
+});
+
 test('there is no delete endpoint and no account tables', async () => {
   const tables = bundle.db
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
@@ -585,6 +766,9 @@ test('unknown pages and tracks return 404', async () => {
 
   const missingDownload = await fetch(`${base}/tracks/999999/download`);
   assert.equal(missingDownload.status, 404);
+
+  const missingStream = await fetch(`${base}/tracks/999999/stream`);
+  assert.equal(missingStream.status, 404);
 });
 
 test('the database and files live under the configured data directory', () => {
