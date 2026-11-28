@@ -35,7 +35,7 @@ docker compose up --build -d
 
 Open <http://localhost:3000> and start adding music.
 
-To rebuild and restart in one step, use the setup script. It removes the existing container, rebuilds the image, and starts it again; the named data volume is preserved:
+To rebuild and restart in one step, use the setup script. It removes the existing container, rebuilds the image **without Docker's layer cache**, and force-recreates the container. This takes longer, but guarantees that code changes are included. The named data volume is preserved:
 
 ```sh
 ./setup.sh

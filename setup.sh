@@ -31,10 +31,16 @@ else
 fi
 docker compose down --remove-orphans
 
-echo "Building the image and starting Crate..."
-docker compose up --build -d
+# Always rebuild without Docker's layer cache and then force a fresh container.
+# This guarantees edits to the app are picked up even when an old image with the
+# same tag already exists.
+echo "Rebuilding the image without cache..."
+docker compose build --no-cache
+
+echo "Starting a fresh Crate container..."
+docker compose up -d --force-recreate --remove-orphans
 
 echo
 docker compose ps
 echo
-echo "Crate is running. Data was kept in the crate-data volume."
+echo "Crate is running with a freshly rebuilt image. Data was kept in the crate-data volume."
