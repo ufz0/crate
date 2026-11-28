@@ -19,7 +19,7 @@ There is no login, registration, user table, session, password, role, admin area
 
 ### Uploading and selecting multiple files
 
-The upload form accepts several files at once (10 by default). The browser uploads them one by one and shows a progress row for each file, including success, duplicate and error states. Tag overrides are only applied to single-file uploads; batch uploads use each file's embedded tags.
+The upload form accepts several files at once (10 by default). You can build the selection over multiple file-picker visits or drag-and-drop operations; each chosen file is added to the list instead of replacing the previous one. Remove individual files or clear the whole selection before starting. The list stays in place during upload: each row becomes a progress row and then reports success, duplicate or error status with a link to the track. Tag overrides are only applied to single-file uploads; batch uploads use each file's embedded tags.
 
 In the library, hold Shift while clicking a track row to select it. A download bar appears above the list and bundles the selection into `crate-selection.zip`.
 
