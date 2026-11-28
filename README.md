@@ -28,6 +28,18 @@ docker compose up --build -d
 
 Open <http://localhost:3000> and start adding music.
 
+To rebuild and restart in one step, use the setup script. It removes the existing container, rebuilds the image, and starts it again; the named data volume is preserved:
+
+```sh
+./setup.sh
+```
+
+If port 3000 is already in use, choose another host port:
+
+```sh
+APP_PORT=4310 ./setup.sh
+```
+
 Useful commands:
 
 ```sh
