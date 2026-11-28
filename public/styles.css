@@ -1116,10 +1116,9 @@ select {
 
 .upload-selection-item {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 0;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 0;
   border-bottom: 1px solid var(--border);
 }
 
@@ -1139,6 +1138,15 @@ select {
 .upload-selection-size {
   color: var(--text-muted);
   font-size: 0.72rem;
+}
+
+.upload-selection-tools {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .upload-selection-remove {
@@ -1212,65 +1220,12 @@ select {
   color: var(--warning);
 }
 
-.upload-panel {
-  margin-top: 20px;
-  padding: 20px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-card);
-  background: var(--surface);
-  box-shadow: var(--shadow-soft);
-}
-
-.upload-panel-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 14px;
-}
-
-.upload-panel-head h2 {
-  margin: 0 0 2px;
-  font-size: 1.3rem;
-}
-
-.upload-summary {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: 0.82rem;
-}
-
-.upload-queue {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.upload-queue-item {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  padding: 11px 13px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--bg-subtle);
-}
-
 .upload-item-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 4px 12px;
-}
-
-.upload-item-name {
-  overflow-wrap: anywhere;
-  font-size: 0.88rem;
-  font-weight: 550;
 }
 
 .upload-item-status {
@@ -1279,15 +1234,15 @@ select {
   white-space: nowrap;
 }
 
-.upload-queue-item.is-uploading .upload-item-status {
+.upload-selection-item.is-uploading .upload-item-status {
   color: var(--text);
 }
 
-.upload-queue-item.is-done .upload-item-status {
+.upload-selection-item.is-done .upload-item-status {
   color: var(--success);
 }
 
-.upload-queue-item.is-error .upload-item-status {
+.upload-selection-item.is-error .upload-item-status {
   color: var(--danger);
 }
 
@@ -1318,23 +1273,10 @@ select {
   background: var(--accent);
 }
 
-.upload-item-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px 12px;
-}
-
-.upload-item-meta,
-.upload-item-error {
-  color: var(--text-muted);
-  font-size: 0.74rem;
-}
-
 .upload-item-error {
   margin: 0;
   color: var(--danger);
+  font-size: 0.74rem;
 }
 
 .upload-item-link {
