@@ -3,7 +3,7 @@
 <section class="page-head">
   <div class="page-head-copy">
     <h1 class="page-title">Add files</h1>
-    <p class="page-lede">No account needed. Add up to <%= maxFiles %> audio files at once; Crate reads their tags and cover art, then puts them on the shelf for anyone to preview or download.</p>
+    <p class="page-lede">Add up to <%= maxFiles %> audio files at once. Crate reads their tags and cover art, then puts them on the shelf for anyone to preview or download.</p>
   </div>
 </section>
 
@@ -45,7 +45,7 @@
     <div class="field">
       <label for="uploader_name">Your name <span class="field-optional">(optional)</span></label>
       <input class="input" id="uploader_name" name="uploader_name" type="text" maxlength="60" value="<%= values.uploader_name || '' %>" placeholder="Shown as Anonymous if left empty">
-      <p class="field-help">For attribution on the track pages. This does not create an account.</p>
+      <p class="field-help">For attribution on the track pages.</p>
     </div>
   </div>
 
@@ -83,6 +83,6 @@
   </div>
 </form>
 
-<p class="page-note">Files are public. Anyone can preview or download them. Crate has no accounts.</p>
+<p class="page-note">Files are public. Anyone can preview or download them.</p>
 
 <%- include('partials/foot') %>

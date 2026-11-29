@@ -584,13 +584,6 @@ select {
   width: 100%;
 }
 
-.sidebar-note {
-  margin: 4px 10px 2px;
-  color: var(--text-muted);
-  font-size: 0.74rem;
-  line-height: 1.45;
-}
-
 .sidebar-cta {
   width: 100%;
 }

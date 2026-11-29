@@ -256,7 +256,7 @@ test('library is public, account-free and download-focused', async () => {
 
   assert.equal(response.status, 200);
   assert.match(html, /The shared crate/);
-  assert.match(html, /No accounts, no sign-in/);
+  assert.doesNotMatch(html, /No accounts?/i);
   assert.match(html, /The crate is empty/);
   assert.doesNotMatch(html, /href="\/login"/);
   assert.doesNotMatch(html, /href="\/register"/);
@@ -280,7 +280,7 @@ test('library is public, account-free and download-focused', async () => {
 test('upload page is public and account routes are gone', async () => {
   const upload = await visitor.getPage('/upload');
   assert.equal(upload.response.status, 200);
-  assert.match(upload.html, /No account needed/);
+  assert.doesNotMatch(upload.html, /No account needed/i);
   assert.match(upload.html, /name="uploader_name"/);
   assert.match(upload.html, /name="audio"[^>]*multiple/);
   assert.match(upload.html, /data-upload-form/);
