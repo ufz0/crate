@@ -18,7 +18,7 @@ services:
       MAX_UPLOAD_MB: "${MAX_UPLOAD_MB:-1024}"
       MAX_FILES_PER_UPLOAD: "${MAX_FILES_PER_UPLOAD:-150}"
       UPLOAD_CHUNK_MB: "${UPLOAD_CHUNK_MB:-40}"
-      PAGE_SIZE: "${PAGE_SIZE:-12}"
+      PAGE_SIZE: "${PAGE_SIZE:-10}"
       COOKIE_SECURE: "${COOKIE_SECURE:-0}"
     volumes:
       - crate-data:/data

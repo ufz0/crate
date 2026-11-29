@@ -36,6 +36,8 @@ const SORT_LABELS = {
   downloads: 'Most downloaded',
 };
 
+const PAGE_SIZE_OPTIONS = [10, 20, 50, 100, 150, 300, 500];
+
 const CHUNK_ID_RE = /^[a-f0-9-]{36}$/;
 
 function parseId(raw) {
@@ -150,7 +152,13 @@ export function createTracksRouter({ db, config }) {
     const query = cleanText(req.query.q, 100);
     const sort = Object.hasOwn(SORT_OPTIONS, req.query.sort) ? req.query.sort : 'newest';
     let page = parsePage(req.query.page);
-    const pageSize = config.pageSize;
+    const pageSizeOptions = [...new Set([config.pageSize, ...PAGE_SIZE_OPTIONS])].sort(
+      (a, b) => a - b,
+    );
+    const requestedPageSize = Number(req.query.per_page);
+    const pageSize = pageSizeOptions.includes(requestedPageSize)
+      ? requestedPageSize
+      : config.pageSize;
 
     const where = query
       ? `WHERE instr(lower(t.title), lower(?)) > 0
@@ -197,6 +205,8 @@ export function createTracksRouter({ db, config }) {
       page,
       totalPages,
       total,
+      pageSize,
+      pageSizeOptions,
       library,
     });
   });

@@ -34,6 +34,14 @@
       <% } %>
     </select>
   </div>
+  <div class="page-size-field">
+    <label class="visually-hidden" for="per_page">Files per page</label>
+    <select class="select" id="per_page" name="per_page" data-auto-submit>
+      <% for (const size of pageSizeOptions) { %>
+        <option value="<%= size %>"<%= pageSize === size ? ' selected' : '' %>><%= size %> per page</option>
+      <% } %>
+    </select>
+  </div>
   <button class="button button--secondary" type="submit">Search</button>
   <% if (query) { %>
     <a class="button button--ghost" href="/">Clear</a>
@@ -86,6 +94,7 @@
         const params = new URLSearchParams();
         if (query) params.set('q', query);
         if (sort !== 'newest') params.set('sort', sort);
+        params.set('per_page', String(pageSize));
         params.set('page', String(number));
         return '/?' + params.toString();
       };

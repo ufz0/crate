@@ -672,6 +672,27 @@ test('library pagination works with the configured page size', async () => {
   assert.doesNotMatch(secondPage.html, /Next<\/a>/);
 });
 
+test('the library offers a page size selector', async () => {
+  const firstPage = await visitor.getPage('/');
+  assert.match(firstPage.html, /id="per_page"/);
+  assert.match(firstPage.html, /<option value="2" selected>2 per page<\/option>/);
+  for (const size of [10, 20, 50, 100, 150, 300, 500]) {
+    assert.match(firstPage.html, new RegExp(`<option value="${size}">${size} per page</option>`));
+  }
+
+  const largerPage = await visitor.getPage('/?per_page=20');
+  assert.match(largerPage.html, /<option value="20" selected>20 per page<\/option>/);
+  assert.doesNotMatch(largerPage.html, /class="pagination"/);
+
+  const invalidPage = await visitor.getPage('/?per_page=999');
+  assert.match(invalidPage.html, /<option value="2" selected>2 per page<\/option>/);
+  assert.match(invalidPage.html, /Page 1 of 2/);
+
+  const nextPage = await visitor.getPage('/?per_page=2&page=2');
+  assert.match(nextPage.html, /href="\/\?per_page=2&amp;page=1"/);
+  assert.match(nextPage.html, /Page 2 of 2/);
+});
+
 test('JSON uploads return a per-file result for the progress UI', async () => {
   const jsonWav = makeWav({
     title: 'JSON Upload',
