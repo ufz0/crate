@@ -286,8 +286,8 @@ export function createTracksRouter({ db, config }) {
         .prepare(
           `INSERT INTO tracks
              (uploader_name, title, artist, album, genre, release_year, duration_sec,
-              original_name, stored_name, mime_type, size_bytes, sha256, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              bpm, original_name, stored_name, mime_type, size_bytes, sha256, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           uploaderName,
@@ -297,6 +297,7 @@ export function createTracksRouter({ db, config }) {
           genre,
           metadata.year,
           metadata.duration,
+          metadata.bpm,
           originalName,
           storedName,
           mimeForExtension(extension),

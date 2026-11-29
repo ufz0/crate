@@ -3,6 +3,7 @@ import path from 'node:path';
 import express from 'express';
 import { loadConfig, prepareStorage } from './config.js';
 import { openDatabase } from './db.js';
+import { readAudioMetadata } from './audio.js';
 import { createTracksRouter } from './routes/tracks.js';
 import { ensureCsrfCookie, parseCookies } from './security.js';
 import { formatBytes, formatDate, formatDuration, formatNumber } from './format.js';
@@ -30,11 +31,39 @@ function removeStaleTempFiles(dir) {
   }
 }
 
+async function backfillMissingBpm(db, config) {
+  let tracks;
+  try {
+    tracks = db.prepare('SELECT id, stored_name FROM tracks WHERE bpm IS NULL').all();
+  } catch {
+    return;
+  }
+
+  for (const track of tracks) {
+    const filePath = path.join(config.uploadsDir, track.stored_name);
+    if (path.dirname(filePath) !== config.uploadsDir) continue;
+    try {
+      const metadata = await readAudioMetadata(filePath);
+      if (metadata.bpm) {
+        db.prepare('UPDATE tracks SET bpm = ? WHERE id = ? AND bpm IS NULL').run(
+          metadata.bpm,
+          track.id,
+        );
+      }
+    } catch {
+      // Missing or unreadable files simply keep their empty BPM.
+    }
+  }
+}
+
 export function createApp(overrides = {}) {
   const config = loadConfig(overrides);
   prepareStorage(config);
   removeStaleTempFiles(config.tmpDir);
   const db = openDatabase(config);
+
+  // Existing tracks predate BPM extraction; read their tags in the background.
+  backfillMissingBpm(db, config).catch(() => {});
 
   const app = express();
   app.disable('x-powered-by');

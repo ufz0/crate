@@ -3,7 +3,6 @@
 <section class="page-head">
   <div class="page-head-copy">
     <h1 class="page-title">The shared crate</h1>
-    <p class="page-lede">An open shelf of music files. No accounts, no sign-in. Preview a track, or take the original home.</p>
   </div>
   <div class="page-actions">
     <a class="button button--primary" href="/upload">
@@ -52,11 +51,9 @@
     <span class="empty-mark"><%- include('partials/icons', { name: 'vinyl' }) %></span>
     <% if (query) { %>
       <h2>No files match that search</h2>
-      <p>Try a different title, artist or album, or browse the whole crate.</p>
       <a class="button button--secondary" href="/">Clear search</a>
     <% } else { %>
-      <h2>The crate is empty</h2>
-      <p>Be the first to put a file on the shelf. No account is needed, and anyone can download what you add.</p>
+      <h2>No files yet</h2>
       <a class="button button--primary" href="/upload">Add music</a>
     <% } %>
   </div>
@@ -68,7 +65,7 @@
       <button class="button button--ghost button--sm" type="button" data-bulk-clear>Clear</button>
     </div>
   </div>
-  <p class="selection-hint">Shift-click a track to select it for a batched download.</p>
+  <p class="selection-hint">Shift-click to select.</p>
 
   <div class="track-list-head" aria-hidden="true">
     <span>Track</span>

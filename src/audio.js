@@ -89,6 +89,7 @@ export async function readAudioMetadata(filePath) {
       : Array.isArray(common.genre)
         ? common.genre
         : [];
+    const bpm = Number(common.bpm);
     return {
       title: cleanText(common.title, 200),
       artist: cleanText(common.artist || common.albumartist, 200),
@@ -102,11 +103,24 @@ export async function readAudioMetadata(filePath) {
         Number.isFinite(parsed.format?.duration) && parsed.format.duration > 0
           ? parsed.format.duration
           : null,
+      bpm:
+        Number.isFinite(bpm) && bpm >= 20 && bpm <= 400
+          ? Math.round(bpm * 10) / 10
+          : null,
       picture,
     };
   } catch {
     // Unreadable tags should not block a structurally valid audio file.
-    return { title: '', artist: '', album: '', genre: '', year: null, duration: null, picture: null };
+    return {
+      title: '',
+      artist: '',
+      album: '',
+      genre: '',
+      year: null,
+      duration: null,
+      bpm: null,
+      picture: null,
+    };
   }
 }
 

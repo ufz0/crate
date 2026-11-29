@@ -7,7 +7,7 @@ import Database from 'better-sqlite3';
 import { loadConfig } from '../src/config.js';
 import { openDatabase } from '../src/db.js';
 
-test('a v1 account database is migrated to account-free v2 without losing tracks', () => {
+test('a v1 account database is migrated to account-free v3 without losing tracks', () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'crate-migration-'));
   const config = loadConfig({ dataDir });
   fs.mkdirSync(dataDir, { recursive: true });
@@ -105,9 +105,83 @@ test('a v1 account database is migrated to account-free v2 without losing tracks
 
     const columns = migrated.pragma('table_info(tracks)').map((column) => column.name);
     assert.ok(columns.includes('uploader_name'));
+    assert.ok(columns.includes('bpm'));
     assert.ok(!columns.includes('uploader_id'));
-    assert.equal(migrated.pragma('user_version', { simple: true }), 2);
+    assert.equal(track.bpm, null);
+    assert.equal(migrated.pragma('user_version', { simple: true }), 3);
     assert.equal(migrated.pragma('foreign_keys', { simple: true }), 1);
+  } finally {
+    if (migrated?.open) migrated.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('a v2 database gains the BPM column without losing tracks', () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'crate-migration-v2-'));
+  const config = loadConfig({ dataDir });
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  const legacy = new Database(config.dbFile);
+  legacy.exec(`
+    CREATE TABLE tracks (
+      id             INTEGER PRIMARY KEY AUTOINCREMENT,
+      uploader_name  TEXT,
+      title          TEXT NOT NULL,
+      artist         TEXT NOT NULL,
+      album          TEXT,
+      genre          TEXT,
+      release_year   INTEGER,
+      duration_sec   REAL,
+      original_name  TEXT NOT NULL,
+      stored_name    TEXT NOT NULL UNIQUE,
+      cover_name     TEXT,
+      mime_type      TEXT NOT NULL,
+      size_bytes     INTEGER NOT NULL,
+      sha256         TEXT NOT NULL,
+      download_count INTEGER NOT NULL DEFAULT 0,
+      created_at     TEXT NOT NULL
+    );
+    PRAGMA user_version = 2;
+  `);
+  legacy
+    .prepare(
+      `INSERT INTO tracks
+         (id, uploader_name, title, artist, album, genre, release_year, duration_sec,
+          original_name, stored_name, cover_name, mime_type, size_bytes, sha256,
+          download_count, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      9,
+      'listener',
+      'No BPM Yet',
+      'Old Artist',
+      'Old Album',
+      'House',
+      2021,
+      180,
+      'old.mp3',
+      'stored-old.mp3',
+      null,
+      'audio/mpeg',
+      2048,
+      'b'.repeat(64),
+      2,
+      '2026-01-03T00:00:00.000Z',
+    );
+  legacy.close();
+
+  let migrated;
+  try {
+    migrated = openDatabase(config);
+    const track = migrated.prepare('SELECT * FROM tracks WHERE id = 9').get();
+    assert.ok(track);
+    assert.equal(track.title, 'No BPM Yet');
+    assert.equal(track.bpm, null);
+
+    const columns = migrated.pragma('table_info(tracks)').map((column) => column.name);
+    assert.ok(columns.includes('bpm'));
+    assert.equal(migrated.pragma('user_version', { simple: true }), 3);
   } finally {
     if (migrated?.open) migrated.close();
     fs.rmSync(dataDir, { recursive: true, force: true });

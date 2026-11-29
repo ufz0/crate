@@ -8,7 +8,7 @@ Crate is a small, self-hosted music library built for **downloading**, with a li
 - Multi-file uploads with a live progress row for each file.
 - Shift-click selection to download selected tracks together as a ZIP.
 - Public uploads for MP3, FLAC, WAV, OGG, Opus, M4A, AAC, AIFF and WMA files.
-- Reads title, artist, album, genre, year, duration and embedded cover art from tags.
+- Reads title, artist, album, genre, year, duration, BPM and embedded cover art from tags.
 - Optional display name per upload for attribution. It creates no account and is shown as "Anonymous" when empty.
 - A custom Spotify-style preview player with play/pause, seek, volume, mute and ±10-second controls, backed by HTTP byte-range streaming.
 - Upload times are sent as Unix timestamps and rendered in the visitor's local timezone.
@@ -157,6 +157,7 @@ Crate v2 migrates an existing v1 database automatically on startup:
 ## Known limitations
 
 - No delete endpoint or moderation UI; remove files from the data volume.
+- BPM comes from embedded tags; untagged files show `—` on their detail page.
 - Every file is public to stream and download; do not use this for private material.
 - Preview support depends on the browser's audio codecs. MP3 and WAV are widely supported; FLAC, OGG, M4A and WMA vary.
 - Upload size and disk space are bounded only by configuration and the host.

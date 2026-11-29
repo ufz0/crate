@@ -83,7 +83,7 @@ function syncSafeInteger(value) {
   ]);
 }
 
-function makeMp3({ title, artist, album, year, genre, coverPng }) {
+function makeMp3({ title, artist, album, year, genre, bpm, coverPng }) {
   function frame(id, data) {
     const header = Buffer.alloc(10);
     header.write(id, 0, 'latin1');
@@ -100,6 +100,7 @@ function makeMp3({ title, artist, album, year, genre, coverPng }) {
     textFrame('TALB', album),
     textFrame('TYER', String(year)),
     textFrame('TCON', genre),
+    ...(bpm ? [textFrame('TBPM', String(bpm))] : []),
     frame(
       'APIC',
       Buffer.concat([
@@ -136,6 +137,7 @@ const coverMp3 = makeMp3({
   album: 'Cover Album',
   year: 2025,
   genre: 'Ambient',
+  bpm: 124,
   coverPng,
 });
 
@@ -256,8 +258,8 @@ test('library is public, account-free and download-focused', async () => {
 
   assert.equal(response.status, 200);
   assert.match(html, /The shared crate/);
-  assert.match(html, /No accounts, no sign-in/);
-  assert.match(html, /The crate is empty/);
+  assert.doesNotMatch(html, /No accounts?/i);
+  assert.match(html, /No files yet/);
   assert.doesNotMatch(html, /href="\/login"/);
   assert.doesNotMatch(html, /href="\/register"/);
   assert.doesNotMatch(html, /<audio[\s>]/i);
@@ -280,7 +282,7 @@ test('library is public, account-free and download-focused', async () => {
 test('upload page is public and account routes are gone', async () => {
   const upload = await visitor.getPage('/upload');
   assert.equal(upload.response.status, 200);
-  assert.match(upload.html, /No account needed/);
+  assert.doesNotMatch(upload.html, /No account needed/i);
   assert.match(upload.html, /name="uploader_name"/);
   assert.match(upload.html, /name="audio"[^>]*multiple/);
   assert.match(upload.html, /data-upload-form/);
@@ -368,6 +370,7 @@ test('tagged audio is stored with a display name and downloadable as an attachme
   assert.match(trackPage.html, /Fixture Album/);
   assert.match(trackPage.html, /2024/);
   assert.match(trackPage.html, /Jazz/);
+  assert.match(trackPage.html, /<dt>BPM<\/dt><dd>—<\/dd>/);
   assert.match(trackPage.html, /Shared by Alice/);
   assert.match(trackPage.html, /Uploaded by<\/dt><dd>Alice/);
   assert.match(trackPage.html, /<dt>Added<\/dt><dd><time[^>]*data-unix-timestamp="\d+"/);
@@ -376,7 +379,6 @@ test('tagged audio is stored with a display name and downloadable as an attachme
   assert.doesNotMatch(trackPage.html, /\b(?:AM|PM)\b/);
   assert.match(trackPage.html, /audio\/wav/);
   assert.match(trackPage.html, /Download file/);
-  assert.match(trackPage.html, /Download the original, or use the player at the bottom/);
   assert.match(trackPage.html, /body class="has-player"/);
   assert.match(trackPage.html, /data-player-toggle/);
   assert.match(trackPage.html, /data-player-seek/);
@@ -480,6 +482,7 @@ test('embedded cover art is extracted and served', async () => {
   assert.match(page.html, /Ambient/);
   assert.match(page.html, /2025/);
   assert.match(page.html, /audio\/mpeg/);
+  assert.match(page.html, /<dt>BPM<\/dt><dd>124<\/dd>/);
   assert.match(page.html, /<img class="cover cover--lg"/);
   assert.match(page.html, /Shared by Bob/);
 
@@ -725,7 +728,7 @@ test('selected tracks download together as a zip archive', async () => {
   const html = await library.text();
   assert.match(html, /data-bulk-bar/);
   assert.match(html, /data-bulk-download/);
-  assert.match(html, /Shift-click a track/);
+  assert.match(html, /Shift-click to select/);
 });
 
 test('bulk download rejects empty or unknown selections', async () => {
@@ -751,10 +754,11 @@ test('there is no delete endpoint and no account tables', async () => {
 
   const columns = bundle.db.pragma('table_info(tracks)').map((column) => column.name);
   assert.ok(columns.includes('uploader_name'));
+  assert.ok(columns.includes('bpm'));
   assert.ok(!columns.includes('uploader_id'));
 
   const version = bundle.db.pragma('user_version', { simple: true });
-  assert.equal(version, 2);
+  assert.equal(version, 3);
 
   const csrf = await visitor.csrfFrom('/upload');
   const deletion = await fetch(`${base}/tracks/${tracks.taggedId}/delete`, {
