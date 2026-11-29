@@ -48,7 +48,6 @@
       </div>
       <div class="meta-row"><dt>Size</dt><dd><%= formatBytes(track.size_bytes) %></dd></div>
       <div class="meta-row"><dt>Downloads</dt><dd><%= formatNumber(track.download_count) %></dd></div>
-      <div class="meta-row"><dt>Uploaded by</dt><dd><%= uploaderName %></dd></div>
       <div class="meta-row"><dt>Added</dt><dd><time datetime="<%= track.created_at %>" data-unix-timestamp="<%= uploadedAtUnix %>" data-local-format="datetime"><%= formatDate(track.created_at, { withTime: true }) %></time></dd></div>
       <div class="meta-row"><dt>Checksum</dt><dd class="mono" title="<%= track.sha256 %>"><%= track.sha256.slice(0, 16) %>…</dd></div>
     </dl>

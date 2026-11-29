@@ -413,7 +413,7 @@ test('tagged audio is stored with a display name and downloadable as an attachme
   assert.match(trackPage.html, /Jazz/);
   assert.match(trackPage.html, /<dt>BPM<\/dt><dd>—<\/dd>/);
   assert.match(trackPage.html, /Shared by Alice/);
-  assert.match(trackPage.html, /Uploaded by<\/dt><dd>Alice/);
+  assert.doesNotMatch(trackPage.html, /Uploaded by<\/dt/);
   assert.match(trackPage.html, /<dt>Added<\/dt><dd><time[^>]*data-unix-timestamp="\d+"/);
   assert.match(trackPage.html, /data-local-format="datetime"/);
   assert.match(trackPage.html, /<dt>Added<\/dt><dd>.*?\d{2}:\d{2}.*?<\/dd>/s);
@@ -567,7 +567,7 @@ test('any visitor can upload anonymously and see an Anonymous credit', async () 
   const html = await page.text();
   assert.match(html, /No Name Needed/);
   assert.match(html, /Shared by Anonymous/);
-  assert.match(html, /Uploaded by<\/dt><dd>Anonymous/);
+  assert.doesNotMatch(html, /Uploaded by<\/dt/);
   assert.doesNotMatch(html, /crate_session/);
 });
 
