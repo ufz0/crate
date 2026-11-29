@@ -257,7 +257,7 @@ test('library is public, account-free and download-focused', async () => {
   assert.equal(response.status, 200);
   assert.match(html, /The shared crate/);
   assert.doesNotMatch(html, /No accounts?/i);
-  assert.match(html, /The crate is empty/);
+  assert.match(html, /No files yet/);
   assert.doesNotMatch(html, /href="\/login"/);
   assert.doesNotMatch(html, /href="\/register"/);
   assert.doesNotMatch(html, /<audio[\s>]/i);
@@ -376,7 +376,6 @@ test('tagged audio is stored with a display name and downloadable as an attachme
   assert.doesNotMatch(trackPage.html, /\b(?:AM|PM)\b/);
   assert.match(trackPage.html, /audio\/wav/);
   assert.match(trackPage.html, /Download file/);
-  assert.match(trackPage.html, /Download the original, or use the player at the bottom/);
   assert.match(trackPage.html, /body class="has-player"/);
   assert.match(trackPage.html, /data-player-toggle/);
   assert.match(trackPage.html, /data-player-seek/);
@@ -725,7 +724,7 @@ test('selected tracks download together as a zip archive', async () => {
   const html = await library.text();
   assert.match(html, /data-bulk-bar/);
   assert.match(html, /data-bulk-download/);
-  assert.match(html, /Shift-click a track/);
+  assert.match(html, /Shift-click to select/);
 });
 
 test('bulk download rejects empty or unknown selections', async () => {
