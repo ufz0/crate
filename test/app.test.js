@@ -812,6 +812,33 @@ test('bulk download rejects empty or unknown selections', async () => {
   assert.equal(missing.status, 404);
 });
 
+test('accepts a full 150-file batch one request at a time', async () => {
+  const csrf = await visitor.csrfFrom('/upload');
+
+  for (let index = 1; index <= 150; index += 1) {
+    const wav = makeWav({
+      title: `Many Files ${index}`,
+      artist: 'Batch Artist',
+      frequency: 300 + index,
+      seconds: 1,
+    });
+    const response = await visitor.postMultipart(
+      '/upload',
+      { _csrf: csrf, uploader_name: 'Many Files' },
+      { buffer: wav, name: `many-${String(index).padStart(3, '0')}.wav` },
+      { json: true },
+    );
+    const payload = await response.json();
+    assert.equal(response.status, 200, `file ${index} failed: ${JSON.stringify(payload)}`);
+    assert.equal(payload.ok, true);
+  }
+
+  const count = bundle.db
+    .prepare("SELECT COUNT(*) AS count FROM tracks WHERE uploader_name = 'Many Files'")
+    .get().count;
+  assert.equal(count, 150);
+});
+
 test('there is no delete endpoint and no account tables', async () => {
   const tables = bundle.db
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")

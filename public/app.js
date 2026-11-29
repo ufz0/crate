@@ -453,9 +453,13 @@
       if (item.statusEl) {
         item.statusEl.hidden = status === 'pending';
         if (status === 'uploading') {
-          item.statusEl.textContent = item.processing
-            ? 'Processing'
-            : 'Uploading ' + Math.round(item.progress) + '%';
+          if (item.retrying) {
+            item.statusEl.textContent = 'Retrying ' + (item.attempt || 2) + ' of 3…';
+          } else {
+            item.statusEl.textContent = item.processing
+              ? 'Processing'
+              : 'Uploading ' + Math.round(item.progress) + '%';
+          }
         } else if (status === 'done') {
           item.statusEl.textContent = 'Added';
         } else if (status === 'duplicate') {
@@ -643,12 +647,19 @@
       return data;
     }
 
+    function wait(ms) {
+      return new Promise(function (resolve) {
+        setTimeout(resolve, ms);
+      });
+    }
+
     function uploadOne(item, singleFile) {
       return new Promise(function (resolve) {
         var xhr = new XMLHttpRequest();
         var data = gatherFields(singleFile);
         data.append('audio', item.file, item.file.name);
         xhr.open('POST', '/upload', true);
+        xhr.timeout = 6 * 60 * 60 * 1000;
         xhr.setRequestHeader('Accept', 'application/json');
         xhr.upload.addEventListener('progress', function (event) {
           if (!event.lengthComputable) return;
@@ -656,11 +667,13 @@
             0,
             Math.min(99, Math.round((event.loaded / event.total) * 100)),
           );
+          item.retrying = false;
           item.progress = percent;
           item.processing = false;
           applyItemState(item);
         });
         xhr.upload.addEventListener('load', function () {
+          item.retrying = false;
           item.progress = 99;
           item.processing = true;
           applyItemState(item);
@@ -674,21 +687,30 @@
           }
           if (xhr.status >= 200 && xhr.status < 300 && payload && payload.ok) {
             resolve({ ok: true, data: payload });
-          } else {
-            resolve({
-              ok: false,
-              error:
-                payload && payload.error
-                  ? payload.error
-                  : 'Upload failed with status ' + xhr.status + '.',
-            });
+            return;
           }
+
+          var retryable =
+            xhr.status === 0 || [408, 425, 429, 500, 502, 503, 504].includes(xhr.status);
+          var message =
+            payload && payload.error
+              ? payload.error
+              : 'Upload failed with status ' + xhr.status + '.';
+          if (xhr.status === 413) {
+            retryable = false;
+            message =
+              'Upload rejected as too large (HTTP 413). Check the Crate limit and any reverse-proxy upload limit.';
+          }
+          resolve({ ok: false, error: message, retryable: retryable });
         });
         xhr.addEventListener('error', function () {
-          resolve({ ok: false, error: 'Network error while uploading.' });
+          resolve({ ok: false, error: 'Network error while uploading.', retryable: true });
+        });
+        xhr.addEventListener('timeout', function () {
+          resolve({ ok: false, error: 'The upload timed out.', retryable: true });
         });
         xhr.addEventListener('abort', function () {
-          resolve({ ok: false, error: 'Upload cancelled.' });
+          resolve({ ok: false, error: 'Upload cancelled.', retryable: false });
         });
         xhr.send(data);
       });
@@ -702,6 +724,8 @@
         item.status = 'uploading';
         item.progress = 0;
         item.processing = false;
+        item.retrying = false;
+        item.attempt = 1;
         item.error = null;
         item.trackUrl = null;
         applyItemState(item);
@@ -726,8 +750,36 @@
           }
           setSubmitBusy(true, 'Uploading ' + (index + 1) + ' of ' + items.length + '…');
 
-          var result = await uploadOne(item, singleFile);
-          item.processing = false;
+          var result = null;
+
+          for (var attempt = 1; attempt <= 3; attempt += 1) {
+            item.attempt = attempt;
+            item.retrying = attempt > 1;
+
+            if (attempt > 1) {
+              item.progress = 0;
+              item.processing = false;
+              applyItemState(item);
+              if (selectionSummary) {
+                selectionSummary.textContent =
+                  'Uploading ' +
+                  (index + 1) +
+                  ' of ' +
+                  items.length +
+                  ' (retry ' +
+                  attempt +
+                  ' of 3)';
+              }
+              await wait(attempt === 2 ? 1000 : 2500);
+            }
+
+            result = await uploadOne(item, singleFile);
+            item.processing = false;
+
+            if (result.ok || !result.retryable || attempt === 3) break;
+          }
+
+          item.retrying = false;
 
           if (result.ok) {
             item.status = result.data.duplicate ? 'duplicate' : 'done';
