@@ -6,6 +6,7 @@ Crate is a small, self-hosted music library built for **downloading**, with a li
 
 - A public library with search, sorting, pagination and download counts.
 - Multi-file uploads with a live progress row for each file, up to 150 files and 1 GB per file by default.
+- Files larger than `UPLOAD_CHUNK_MB` (40 MB by default) are uploaded in chunks, keeping requests below Cloudflare/proxy body limits.
 - Shift-click selection to download selected tracks together as a ZIP.
 - Public uploads for MP3, FLAC, WAV, OGG, Opus, M4A, AAC, AIFF and WMA files.
 - Reads title, artist, album, genre, year, duration and embedded cover art from tags.
@@ -82,6 +83,7 @@ All settings are optional environment variables. Put them in a `.env` file next 
 | `APP_PORT` | `3000` | Host port published by Compose. |
 | `MAX_UPLOAD_MB` | `1024` | Maximum size of one uploaded file, in MB (1 GB by default). |
 | `MAX_FILES_PER_UPLOAD` | `150` | Maximum number of files in one upload selection. |
+| `UPLOAD_CHUNK_MB` | `40` | Files above this size are sent in chunks via `/upload/init`, `/upload/chunk` and `/upload/complete`. Keep this below any proxy/Cloudflare request limit. |
 | `PAGE_SIZE` | `12` | Tracks per library page. |
 | `TZ` | host timezone via `setup.sh`, otherwise `UTC` | Fallback timezone for server-rendered dates. Track times are localized in the visitor's browser. |
 | `COOKIE_SECURE` | `0` | Set to `1` when the site is served over HTTPS so the CSRF cookie gets the `Secure` flag. |
@@ -90,7 +92,9 @@ If you expose Crate to the internet, put it behind HTTPS (Caddy, nginx, Traefik)
 
 ### Large uploads behind a reverse proxy
 
-If Crate's own limit allows a file but the browser receives **413**, a reverse proxy is usually rejecting the request first. Nginx defaults to a **1 MB** request body; raise it and allow long uploads:
+Files above `UPLOAD_CHUNK_MB` are uploaded as separate chunk requests, so keep the chunk size under your proxy/Cloudflare request-body limit. The default is 40 MB, safely below Cloudflare's typical 100 MB cap.
+
+Smaller files still upload directly, so the proxy must allow at least `UPLOAD_CHUNK_MB`. Nginx defaults to a **1 MB** request body; raise it:
 
 ```nginx
 client_max_body_size 1200m;
@@ -99,7 +103,7 @@ proxy_read_timeout 3600s;
 proxy_send_timeout 3600s;
 ```
 
-Cloudflare plans also impose request-body limits (often 100 MB) before traffic reaches Crate; uploads larger than that need a DNS-only route, a tunnel, or a plan with a higher limit.
+Set `UPLOAD_CHUNK_MB` to a value below any stricter proxy limit. Cloudflare plans also impose request-body limits (often 100 MB) before traffic reaches Crate; chunking keeps individual requests below that.
 
 The upload UI retries transient network failures and 5xx responses up to three times. HTTP 413 is not retried because it is a limit, not a transient error.
 
@@ -124,7 +128,7 @@ Run the integration suite (spins up the real HTTP app against a temporary data d
 npm test
 ```
 
-The tests cover anonymous upload, multi-file uploads, per-file JSON results, CSRF, upload validation, metadata and cover extraction, audio BPM analysis, download integrity and attachment headers, preview byte-range streaming, ZIP batch downloads, search, pagination, duplicate detection, escaping and filename safety, the absence of account routes/tables, and database migrations.
+The tests cover anonymous upload, multi-file uploads, chunked uploads, per-file JSON results, CSRF, upload validation, metadata and cover extraction, audio BPM analysis, download integrity and attachment headers, preview byte-range streaming, ZIP batch downloads, search, pagination, duplicate detection, escaping and filename safety, the absence of account routes/tables, and database migrations.
 
 ## Routes
 
@@ -137,6 +141,7 @@ The tests cover anonymous upload, multi-file uploads, per-file JSON results, CSR
 | `GET /tracks/bulk-download?ids=1,2` | Selected tracks as a ZIP archive. |
 | `GET /tracks/:id/cover` | Embedded cover art, if present. |
 | `GET /upload`, `POST /upload` | Add one or more audio files. No account needed. |
+| `POST /upload/init`, `/upload/chunk`, `/upload/complete` | Internal chunked-upload flow for large files. |
 | `GET /healthz` | Container health check. |
 
 `GET /login`, `GET /register`, `GET /account` and `POST /logout` do not exist.
@@ -145,7 +150,7 @@ The tests cover anonymous upload, multi-file uploads, per-file JSON results, CSR
 
 - **Express 5** with server-rendered **EJS** pages; no client framework.
 - **better-sqlite3** in WAL mode for track metadata only.
-- **multer** writes uploads to a temporary directory, then the server validates the file signature, extracts tags with **music-metadata**, hashes the bytes for deduplication and moves the file into place. Batch uploads are processed one file at a time.
+- **multer** writes uploads to a temporary directory, then the server validates the file signature, extracts tags with **music-metadata**, hashes the bytes for deduplication and moves the file into place. Batch uploads are processed one file at a time. Large files use `/upload/init` → `/upload/chunk` → `/upload/complete`, with an idempotent completion marker for safe retries.
 - **ffmpeg** decodes a bounded audio sample and **music-tempo** analyzes the beat grid to derive BPM without relying on tags; embedded BPM is only a fallback.
 - **archiver** streams selected tracks as an uncompressed ZIP, with duplicate entry names disambiguated.
 - CSRF double-submit tokens on the upload form, HttpOnly + SameSite cookie, a strict Content-Security-Policy, `nosniff` and no inline scripts or styles.
@@ -158,7 +163,9 @@ The tests cover anonymous upload, multi-file uploads, per-file JSON results, CSR
 ├── crate.db          SQLite database (WAL files alongside it)
 ├── uploads/          original audio files with random names
 ├── covers/           extracted cover art
-└── tmp/              short-lived upload staging
+└── tmp/
+    ├── chunks/       in-progress chunked uploads
+    └── completed/    short-lived retry markers
 ```
 
 Deleting the volume removes every file. Identical files are detected by SHA-256 and link back to the existing track instead of being stored twice.

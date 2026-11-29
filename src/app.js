@@ -15,21 +15,35 @@ const NOTICES = {
   'already-here': { kind: 'info', text: 'That exact file was already in the crate.' },
 };
 
-function removeStaleTempFiles(dir) {
-  try {
-    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (!entry.isFile()) continue;
+function removeStaleTempFiles(root) {
+  const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+
+  function clean(dir) {
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+
+    for (const entry of entries) {
       const fullPath = path.join(dir, entry.name);
       try {
-        if (fs.statSync(fullPath).mtimeMs < cutoff) fs.rmSync(fullPath, { force: true });
+        if (entry.isDirectory()) {
+          clean(fullPath);
+          if (fs.readdirSync(fullPath).length === 0 && fs.statSync(fullPath).mtimeMs < cutoff) {
+            fs.rmdirSync(fullPath);
+          }
+        } else if (fs.statSync(fullPath).mtimeMs < cutoff) {
+          fs.rmSync(fullPath, { force: true });
+        }
       } catch {
-        // ignore individual stale files
+        // ignore individual stale entries
       }
     }
-  } catch {
-    // temp cleanup is best effort
   }
+
+  clean(root);
 }
 
 async function backfillMissingBpm(db, config) {

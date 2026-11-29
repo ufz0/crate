@@ -28,6 +28,7 @@
 - All routes live in `src/routes/tracks.js`; UI is EJS under `views/`; browser JS/CSS is under `public/`.
 - SQLite via better-sqlite3 in WAL mode. Schema and inline migrations are in `src/db.js`; current `user_version` is 4. Schema changes require updating `CURRENT_VERSION`, `TRACK_COLUMNS`, migration copy lists, and the migration tests — there is no migration CLI.
 - Upload pipeline: multer temp file → magic-byte check → music-metadata tags → SHA-256 duplicate check → ffmpeg-decoded sample + music-tempo BPM analysis → move into `DATA_DIR/uploads`.
+- Files above `UPLOAD_CHUNK_MB` use `/upload/init` → `/upload/chunk` → `/upload/complete`. Chunks write under `tmp/chunks/<uuid>/`; completion markers under `tmp/completed/` make retries idempotent. Do not bypass the manifest size/chunk-size validation.
 - `bpm_source` records `analyzed`, `tag`, or `none`. On startup, tracks with `NULL` source are analyzed in the background. Analysis uses the first 90 seconds; files under 10 seconds or undecodable fall back to embedded BPM tags. `FFMPEG_PATH` overrides the ffmpeg binary.
 - Storage layout: `DATA_DIR/{crate.db, uploads/, covers/, tmp/}`. The Docker volume is `crate_crate-data`.
 - `/tracks/:id/stream` supports HTTP byte ranges (206). `/tracks/:id/download` is an attachment and disables ranges. `/tracks/bulk-download` streams a ZIP; keep it registered before `/tracks/:id` so the dynamic route does not swallow it.
@@ -36,13 +37,13 @@
 
 ## Non-obvious gotchas
 
-- CSRF is double-submit. In both the EJS form and JS `FormData`, `_csrf` must be appended **before** the audio file; multer's fileFilter checks it before writing.
+- CSRF is double-submit. In both the EJS form and JS `FormData`, `_csrf` must be appended **before** the audio file/chunk; multer's fileFilter checks it before writing.
 - Dynamic HTML is `Cache-Control: no-store`; CSS/JS are cache-busted with `?v=<assetVersion>`. Link new assets with the version query or browsers may keep stale files. CSP forbids inline JS/CSS.
-- Upload UI is progressive enhancement: JS uploads one file per request with `Accept: application/json`; a no-JS form posts all files and gets HTML back. Keep both paths working.
-- Production upload defaults are in `src/config.js`: 150 files, 1024 MB per file. Tests override these to 2 MB / small pages, so do not infer production limits from test config.
+- Upload UI is progressive enhancement: JS uploads one file per request (or one chunk per request for large files) with `Accept: application/json`; a no-JS form posts all files directly and gets HTML back. Chunking only happens with JS. Keep both paths working.
+- Upload defaults live in `src/config.js`: 150 files, 1024 MB per file, 40 MB chunks. Tests override these to 2 MB / 100 KB chunks / small pages, so do not infer production limits from test config.
 - Tests write to OS temp directories and use ephemeral ports; never point them at the real data volume.
-- The BPM integration test requires ffmpeg and generates a 120 BPM click track.
-- Batch uploads retry transient network errors and HTTP 408/425/429/5xx up to three times; 413 is not retried. If 413 happens despite Crate's limit, check the reverse proxy (nginx defaults to 1 MB) or a Cloudflare body limit; see README.
+- The BPM integration test requires ffmpeg and generates a 120 BPM click track. The chunked-upload test exercises init/chunk/complete and retry idempotency.
+- Batch uploads retry transient network errors and HTTP 408/425/429/5xx up to three times; 413 is not retried. If 413 happens despite Crate's limit, check the reverse proxy (nginx defaults to 1 MB) or a Cloudflare body limit; chunk size must be below that limit. See README.
 - `src/server.js` deliberately sets long keep-alive/request timeouts for 1 GB uploads; keep those when changing the HTTP server.
 - README is high-level; verify defaults against `src/config.js`, `compose.yml`, and the scripts.
 

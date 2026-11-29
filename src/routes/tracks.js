@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import express from 'express';
 import multer from 'multer';
 import { ZipArchive } from 'archiver';
@@ -34,6 +35,8 @@ const SORT_LABELS = {
   artist: 'Artist',
   downloads: 'Most downloaded',
 };
+
+const CHUNK_ID_RE = /^[a-f0-9-]{36}$/;
 
 function parseId(raw) {
   if (!/^\d{1,12}$/.test(String(raw ?? ''))) return null;
@@ -134,6 +137,7 @@ export function createTracksRouter({ db, config }) {
       values,
       maxUploadMb,
       maxFiles: config.maxFilesPerUpload,
+      chunkSizeBytes: config.chunkSizeBytes,
       supported: SUPPORTED_EXTENSIONS,
     });
   }
@@ -232,6 +236,80 @@ export function createTracksRouter({ db, config }) {
       return cb(null, true);
     },
   });
+
+  const chunkUpload = multer({
+    storage,
+    limits: {
+      fileSize: config.chunkSizeBytes,
+      files: 1,
+      fields: 8,
+      fieldSize: 4_096,
+      parts: 12,
+    },
+    fileFilter(req, _file, cb) {
+      if (!isValidCsrf(req)) {
+        const error = new Error('Your security token was missing or expired.');
+        error.status = 403;
+        return cb(error);
+      }
+      return cb(null, true);
+    },
+  });
+
+  const completingUploads = new Set();
+
+  function chunkUploadSingle(req, res, next) {
+    chunkUpload.single('chunk')(req, res, (error) => {
+      if (!error) return next();
+      if (req.file?.path) fsp.rm(req.file.path, { force: true }).catch(() => {});
+      if (error.status === 403) {
+        return res.status(403).json({
+          ok: false,
+          error: 'Your security token was missing or expired. Reload the page and try again.',
+        });
+      }
+      if (error.code === 'LIMIT_FILE_SIZE') {
+        return res.status(413).json({
+          ok: false,
+          error: 'This upload chunk is larger than the server chunk limit.',
+        });
+      }
+      return res.status(400).json({ ok: false, error: 'The upload chunk could not be read.' });
+    });
+  }
+
+  function manifestPath(uploadId) {
+    return path.join(config.chunksDir, uploadId, 'manifest.json');
+  }
+
+  async function readChunkManifest(uploadId) {
+    if (!CHUNK_ID_RE.test(uploadId)) return null;
+    try {
+      const manifest = JSON.parse(await fsp.readFile(manifestPath(uploadId), 'utf8'));
+      if (
+        manifest.id !== uploadId ||
+        !Number.isSafeInteger(manifest.size) ||
+        !Number.isSafeInteger(manifest.chunkSize) ||
+        !Number.isSafeInteger(manifest.totalChunks) ||
+        manifest.size <= 0 ||
+        manifest.size > config.maxUploadBytes ||
+        manifest.chunkSize <= 0 ||
+        manifest.totalChunks <= 0
+      ) {
+        return null;
+      }
+      return manifest;
+    } catch {
+      return null;
+    }
+  }
+
+  function chunkExpectedSize(manifest, index) {
+    return Math.min(
+      manifest.chunkSize,
+      manifest.size - index * manifest.chunkSize,
+    );
+  }
 
   async function persistUpload(file, fields, useOverrides) {
     const tempPath = file.path;
@@ -477,6 +555,236 @@ export function createTracksRouter({ db, config }) {
     } catch (error) {
       await removeTempFiles(files);
       return next(error);
+    }
+  });
+
+  /* ---------------------------------------------------------------- */
+  /* Chunked uploads                                                   */
+  /* ---------------------------------------------------------------- */
+
+  router.post('/upload/init', async (req, res) => {
+    try {
+      if (!isValidCsrf(req)) {
+        return res.status(403).json({
+          ok: false,
+          error: 'Your security token was missing or expired. Reload the page and try again.',
+        });
+      }
+
+      const filename = safeDownloadName(String(req.body.filename ?? ''), 'audio');
+      const extension = extensionOf(filename);
+      if (!SUPPORTED_EXTENSIONS.includes(extension)) {
+        return res.status(400).json({
+          ok: false,
+          error:
+            'Choose a supported audio file: MP3, FLAC, WAV, OGG, Opus, M4A, AAC, AIFF or WMA.',
+        });
+      }
+
+      const size = Number(req.body.size);
+      if (!Number.isSafeInteger(size) || size <= 0) {
+        return res.status(400).json({ ok: false, error: 'The file size is invalid.' });
+      }
+      if (size > config.maxUploadBytes) {
+        return res.status(413).json({
+          ok: false,
+          error: `That file is larger than the ${Math.round(config.maxUploadBytes / 1024 / 1024)} MB limit.`,
+        });
+      }
+
+      const totalChunks = Math.ceil(size / config.chunkSizeBytes);
+      if (totalChunks <= 0 || totalChunks > 5000) {
+        return res.status(400).json({ ok: false, error: 'That file cannot be chunked.' });
+      }
+
+      const uploadId = crypto.randomUUID();
+      const directory = path.join(config.chunksDir, uploadId);
+      await fsp.mkdir(directory, { recursive: true });
+      const manifest = {
+        id: uploadId,
+        filename,
+        size,
+        chunkSize: config.chunkSizeBytes,
+        totalChunks,
+        createdAt: new Date().toISOString(),
+      };
+      await fsp.writeFile(manifestPath(uploadId), JSON.stringify(manifest));
+
+      return res.json({
+        ok: true,
+        uploadId,
+        chunkSize: config.chunkSizeBytes,
+        totalChunks,
+      });
+    } catch (error) {
+      console.error('[crate] chunk init failed:', error);
+      return res.status(500).json({ ok: false, error: 'Could not start the upload.' });
+    }
+  });
+
+  router.post('/upload/chunk', chunkUploadSingle, async (req, res) => {
+    const tempPath = req.file?.path;
+    try {
+      if (!isValidCsrf(req)) {
+        await fsp.rm(tempPath, { force: true }).catch(() => {});
+        return res.status(403).json({
+          ok: false,
+          error: 'Your security token was missing or expired. Reload the page and try again.',
+        });
+      }
+      if (!req.file) {
+        return res.status(400).json({ ok: false, error: 'No upload chunk was received.' });
+      }
+
+      const uploadId = String(req.body.uploadId ?? '');
+      const index = Number(req.body.index);
+      if (!CHUNK_ID_RE.test(uploadId) || !Number.isSafeInteger(index) || index < 0) {
+        await fsp.rm(tempPath, { force: true }).catch(() => {});
+        return res.status(400).json({ ok: false, error: 'The upload chunk is invalid.' });
+      }
+
+      const manifest = await readChunkManifest(uploadId);
+      if (!manifest) {
+        await fsp.rm(tempPath, { force: true }).catch(() => {});
+        return res.status(404).json({ ok: false, error: 'That upload has expired.' });
+      }
+      if (index >= manifest.totalChunks) {
+        await fsp.rm(tempPath, { force: true }).catch(() => {});
+        return res.status(400).json({ ok: false, error: 'The upload chunk index is invalid.' });
+      }
+
+      const expectedSize = chunkExpectedSize(manifest, index);
+      if (req.file.size !== expectedSize) {
+        await fsp.rm(tempPath, { force: true }).catch(() => {});
+        return res.status(400).json({
+          ok: false,
+          error: 'The upload chunk size did not match the expected size.',
+        });
+      }
+
+      const destination = path.join(config.chunksDir, uploadId, `${index}.part`);
+      await fsp.mkdir(path.dirname(destination), { recursive: true });
+      await fsp.rename(tempPath, destination);
+      return res.json({ ok: true, index });
+    } catch (error) {
+      if (tempPath) await fsp.rm(tempPath, { force: true }).catch(() => {});
+      console.error('[crate] chunk upload failed:', error);
+      return res.status(500).json({ ok: false, error: 'The upload chunk could not be stored.' });
+    }
+  });
+
+  router.post('/upload/complete', async (req, res) => {
+    const uploadId = String(req.body.uploadId ?? '');
+    let finalPath = null;
+
+    try {
+      if (!isValidCsrf(req)) {
+        return res.status(403).json({
+          ok: false,
+          error: 'Your security token was missing or expired. Reload the page and try again.',
+        });
+      }
+      if (!CHUNK_ID_RE.test(uploadId)) {
+        return res.status(400).json({ ok: false, error: 'The upload ID is invalid.' });
+      }
+
+      const completedPath = path.join(config.completedDir, `${uploadId}.json`);
+      try {
+        const cached = JSON.parse(await fsp.readFile(completedPath, 'utf8'));
+        if (cached?.ok) return res.json(cached);
+      } catch {
+        // No completed marker yet.
+      }
+
+      const manifest = await readChunkManifest(uploadId);
+      if (!manifest) {
+        return res.status(404).json({ ok: false, error: 'That upload has expired.' });
+      }
+
+      if (completingUploads.has(uploadId)) {
+        return res.status(425).json({
+          ok: false,
+          error: 'That upload is already being finalized. Retry shortly.',
+        });
+      }
+      completingUploads.add(uploadId);
+
+      try {
+        const chunkPaths = [];
+        for (let index = 0; index < manifest.totalChunks; index += 1) {
+          const chunkPath = path.join(config.chunksDir, uploadId, `${index}.part`);
+          let stat;
+          try {
+            stat = await fsp.stat(chunkPath);
+          } catch {
+            return res.status(409).json({
+              ok: false,
+              error: `Upload chunk ${index + 1} of ${manifest.totalChunks} is missing.`,
+            });
+          }
+          if (stat.size !== chunkExpectedSize(manifest, index)) {
+            return res.status(409).json({
+              ok: false,
+              error: `Upload chunk ${index + 1} of ${manifest.totalChunks} is incomplete.`,
+            });
+          }
+          chunkPaths.push(chunkPath);
+        }
+
+        finalPath = path.join(config.tmpDir, `${uploadId}.assembled`);
+        await fsp.rm(finalPath, { force: true });
+        async function* readChunks() {
+          for (const chunkPath of chunkPaths) {
+            for await (const chunk of fs.createReadStream(chunkPath)) yield chunk;
+          }
+        }
+        await pipeline(readChunks(), fs.createWriteStream(finalPath));
+
+        const assembled = await fsp.stat(finalPath);
+        if (assembled.size !== manifest.size) {
+          throw new HttpError(400, 'The assembled upload size did not match.');
+        }
+
+        const result = await persistUpload(
+          { path: finalPath, originalname: manifest.filename, size: manifest.size },
+          req.body,
+          true,
+        );
+        finalPath = null;
+
+        const payload = {
+          ok: true,
+          duplicate: result.duplicate,
+          track: {
+            id: result.trackId,
+            title: result.title,
+            artist: result.artist,
+            url: result.url,
+          },
+        };
+
+        let markerWritten = false;
+        try {
+          await fsp.mkdir(config.completedDir, { recursive: true });
+          await fsp.writeFile(completedPath, JSON.stringify(payload));
+          markerWritten = true;
+        } catch (error) {
+          console.warn('[crate] could not write completed upload marker:', error);
+        }
+        if (markerWritten) {
+          await fsp.rm(path.join(config.chunksDir, uploadId), { recursive: true, force: true });
+        }
+        return res.json(payload);
+      } finally {
+        completingUploads.delete(uploadId);
+      }
+    } catch (error) {
+      if (finalPath) await fsp.rm(finalPath, { force: true }).catch(() => {});
+      if (error.status) {
+        return res.status(error.status).json({ ok: false, error: error.message });
+      }
+      console.error('[crate] upload completion failed:', error);
+      return res.status(500).json({ ok: false, error: 'The upload could not be completed.' });
     }
   });
 
