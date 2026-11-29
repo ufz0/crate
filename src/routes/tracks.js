@@ -369,6 +369,13 @@ export function createTracksRouter({ db, config }) {
       }
 
       removeTempFiles(req.files).catch(() => {});
+      if (status === 413) {
+        console.warn(
+          `[crate] upload rejected with 413 (${error.code || error.type || 'unknown'}), ` +
+            `content-length=${req.get('content-length') || 'unknown'}, ` +
+            `maxUploadBytes=${config.maxUploadBytes}`,
+        );
+      }
       if (json) return res.status(status).json({ ok: false, error: message });
       return renderUpload(res, { status, error: message, values: req.body ?? {} });
     });

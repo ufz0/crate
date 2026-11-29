@@ -1,0 +1,53 @@
+# AGENTS.md
+
+## Project constraints
+
+- Crate is a single-node, account-free music library. Downloads and previews are public; uploads are public.
+- Do not add accounts, sessions, roles, admin areas, or a delete endpoint unless explicitly requested.
+- Keep visible copy functional and sparse. Filler/marketing text has repeatedly been removed.
+- Keep the UI dependency-free: Express 5 + EJS + plain CSS/JS. No frameworks or CDNs.
+
+## Commands
+
+- Node.js 22+ is required. Tests need `ffmpeg` on `PATH`; the Docker runtime includes it.
+- `npm install`
+- `npm start` (or `npm run dev` for watch mode)
+- `npm test` — integration suite against a real HTTP server and temporary data directories.
+- Focused test file: `node --test test/app.test.js`
+- Single test: `node --test --test-name-pattern="beat analysis" test/app.test.js`
+- Manual runs should use a temporary data dir:
+  `DATA_DIR=/tmp/crate-dev PORT=3000 npm start`
+  (default is `./data`)
+- No lint, typecheck, formatter, or CI scripts exist.
+- For deployment use `APP_PORT=4310 ./setup.sh`. It rebuilds with `--no-cache`, force-recreates the container, and preserves the data volume.
+- `docker compose up -d` directly does **not** inherit the host timezone; pass `TZ=Europe/Vienna` or use `setup.sh`.
+
+## Architecture
+
+- Entrypoint: `src/server.js` -> `createApp()` in `src/app.js`.
+- All routes live in `src/routes/tracks.js`; UI is EJS under `views/`; browser JS/CSS is under `public/`.
+- SQLite via better-sqlite3 in WAL mode. Schema and inline migrations are in `src/db.js`; current `user_version` is 4. Schema changes require updating `CURRENT_VERSION`, `TRACK_COLUMNS`, migration copy lists, and the migration tests — there is no migration CLI.
+- Upload pipeline: multer temp file → magic-byte check → music-metadata tags → SHA-256 duplicate check → ffmpeg-decoded sample + music-tempo BPM analysis → move into `DATA_DIR/uploads`.
+- `bpm_source` records `analyzed`, `tag`, or `none`. On startup, tracks with `NULL` source are analyzed in the background. Analysis uses the first 90 seconds; files under 10 seconds or undecodable fall back to embedded BPM tags. `FFMPEG_PATH` overrides the ffmpeg binary.
+- Storage layout: `DATA_DIR/{crate.db, uploads/, covers/, tmp/}`. The Docker volume is `crate_crate-data`.
+- `/tracks/:id/stream` supports HTTP byte ranges (206). `/tracks/:id/download` is an attachment and disables ranges. `/tracks/bulk-download` streams a ZIP; keep it registered before `/tracks/:id` so the dynamic route does not swallow it.
+- The player is a custom fixed bar on track pages; do not restore native `<audio controls>`.
+- Track times are sent as Unix seconds and formatted in the browser's locale/timezone. Do not server-format the displayed upload time.
+
+## Non-obvious gotchas
+
+- CSRF is double-submit. In both the EJS form and JS `FormData`, `_csrf` must be appended **before** the audio file; multer's fileFilter checks it before writing.
+- Dynamic HTML is `Cache-Control: no-store`; CSS/JS are cache-busted with `?v=<assetVersion>`. Link new assets with the version query or browsers may keep stale files. CSP forbids inline JS/CSS.
+- Upload UI is progressive enhancement: JS uploads one file per request with `Accept: application/json`; a no-JS form posts all files and gets HTML back. Keep both paths working.
+- Production upload defaults are in `src/config.js`: 150 files, 1024 MB per file. Tests override these to 2 MB / small pages, so do not infer production limits from test config.
+- Tests write to OS temp directories and use ephemeral ports; never point them at the real data volume.
+- The BPM integration test requires ffmpeg and generates a 120 BPM click track.
+- Batch uploads retry transient network errors and HTTP 408/425/429/5xx up to three times; 413 is not retried. If 413 happens despite Crate's limit, check the reverse proxy (nginx defaults to 1 MB) or a Cloudflare body limit; see README.
+- `src/server.js` deliberately sets long keep-alive/request timeouts for 1 GB uploads; keep those when changing the HTTP server.
+- README is high-level; verify defaults against `src/config.js`, `compose.yml`, and the scripts.
+
+## Git and data safety
+
+- Normal changes belong on `dev`. Do not push or merge `main` unless explicitly asked.
+- Never run `docker compose down -v`, remove the `crate_crate-data` volume, or delete files under `DATA_DIR` without explicit permission.
+- Remote: `https://github.com/ufz0/crate.git`.

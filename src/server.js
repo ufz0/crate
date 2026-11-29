@@ -7,6 +7,12 @@ const server = app.listen(config.port, config.host, () => {
   console.log(`Data directory: ${config.dataDir}`);
 });
 
+// Support long-running uploads (up to 1 GB on slow links) and keep sequential
+// batch uploads from reusing a socket the server has already closed.
+server.keepAliveTimeout = 65_000;
+server.headersTimeout = 66_000;
+server.requestTimeout = 6 * 60 * 60 * 1000;
+
 let shuttingDown = false;
 function shutdown(signal) {
   if (shuttingDown) return;

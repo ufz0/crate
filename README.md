@@ -21,7 +21,7 @@ There is no login, registration, user table, session, password, role, admin area
 
 ### Uploading and selecting multiple files
 
-The upload form accepts several files at once (10 by default). You can build the selection over multiple file-picker visits or drag-and-drop operations; each chosen file is added to the list instead of replacing the previous one. Remove individual files or clear the whole selection before starting. The list stays in place during upload: each row becomes a progress row and then reports success, duplicate or error status with a link to the track. Tag overrides are only applied to single-file uploads; batch uploads use each file's embedded tags.
+The upload form accepts several files at once (150 by default). You can build the selection over multiple file-picker visits or drag-and-drop operations; each chosen file is added to the list instead of replacing the previous one. Remove individual files or clear the whole selection before starting. The list stays in place during upload: each row becomes a progress row and then reports success, duplicate or error status with a link to the track. Tag overrides are only applied to single-file uploads; batch uploads use each file's embedded tags.
 
 In the library, hold Shift while clicking a track row to select it. A download bar appears above the list and bundles the selection into `crate-selection.zip`.
 
@@ -87,6 +87,21 @@ All settings are optional environment variables. Put them in a `.env` file next 
 | `COOKIE_SECURE` | `0` | Set to `1` when the site is served over HTTPS so the CSRF cookie gets the `Secure` flag. |
 
 If you expose Crate to the internet, put it behind HTTPS (Caddy, nginx, Traefik) and set `COOKIE_SECURE=1`.
+
+### Large uploads behind a reverse proxy
+
+If Crate's own limit allows a file but the browser receives **413**, a reverse proxy is usually rejecting the request first. Nginx defaults to a **1 MB** request body; raise it and allow long uploads:
+
+```nginx
+client_max_body_size 1200m;
+proxy_request_buffering off;
+proxy_read_timeout 3600s;
+proxy_send_timeout 3600s;
+```
+
+Cloudflare plans also impose request-body limits (often 100 MB) before traffic reaches Crate; uploads larger than that need a DNS-only route, a tunnel, or a plan with a higher limit.
+
+The upload UI retries transient network failures and 5xx responses up to three times. HTTP 413 is not retried because it is a limit, not a transient error.
 
 ## Local development
 
