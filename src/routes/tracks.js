@@ -538,10 +538,12 @@ export function createTracksRouter({ db, config }) {
     if (!id) return next(notFound('That track does not exist.'));
     const track = selectTrack.get(id);
     if (!track) return next(notFound('That track does not exist.'));
+    const uploadedAtUnix = Math.floor(Date.parse(track.created_at) / 1000);
     return res.render('track', {
       title: track.title,
       track,
       uploaderName: track.uploader_name || 'Anonymous',
+      uploadedAtUnix: Number.isFinite(uploadedAtUnix) ? uploadedAtUnix : null,
     });
   });
 

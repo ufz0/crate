@@ -190,6 +190,31 @@
   });
 
   /* ---------------------------------------------------------------- */
+  /* Local timestamps                                                  */
+  /* ---------------------------------------------------------------- */
+
+  document.querySelectorAll('[data-unix-timestamp]').forEach(function (element) {
+    var seconds = Number(element.getAttribute('data-unix-timestamp'));
+    if (!Number.isFinite(seconds) || seconds <= 0) return;
+    var date = new Date(seconds * 1000);
+    if (Number.isNaN(date.getTime())) return;
+
+    var options = { year: 'numeric', month: 'short', day: 'numeric' };
+    if (element.getAttribute('data-local-format') === 'datetime') {
+      options.hour = '2-digit';
+      options.minute = '2-digit';
+      options.hourCycle = 'h23';
+    }
+
+    try {
+      // Undefined locale and no timeZone option = the visitor's own settings.
+      element.textContent = new Intl.DateTimeFormat(undefined, options).format(date);
+    } catch (error) {
+      // Keep the server-rendered fallback.
+    }
+  });
+
+  /* ---------------------------------------------------------------- */
   /* Multi-select and batched download                                 */
   /* ---------------------------------------------------------------- */
 

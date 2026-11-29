@@ -11,6 +11,7 @@ Crate is a small, self-hosted music library built for **downloading**, with a li
 - Reads title, artist, album, genre, year, duration and embedded cover art from tags.
 - Optional display name per upload for attribution. It creates no account and is shown as "Anonymous" when empty.
 - A native browser preview player backed by HTTP byte-range streaming.
+- Upload times are sent as Unix timestamps and rendered in the visitor's local timezone.
 - Serves the **original file as an attachment** with the correct name and MIME type when downloaded.
 - Light and dark themes, keyboard-friendly UI, mobile navigation.
 - SQLite database plus flat-file storage in one data directory.
@@ -81,7 +82,7 @@ All settings are optional environment variables. Put them in a `.env` file next 
 | `MAX_UPLOAD_MB` | `250` | Maximum size of one uploaded file, in MB. |
 | `MAX_FILES_PER_UPLOAD` | `10` | Maximum number of files in one upload selection. |
 | `PAGE_SIZE` | `12` | Tracks per library page. |
-| `TZ` | host timezone via `setup.sh`, otherwise `UTC` | IANA timezone used for displayed dates, for example `Europe/Vienna`. |
+| `TZ` | host timezone via `setup.sh`, otherwise `UTC` | Fallback timezone for server-rendered dates. Track times are localized in the visitor's browser. |
 | `COOKIE_SECURE` | `0` | Set to `1` when the site is served over HTTPS so the CSRF cookie gets the `Secure` flag. |
 
 If you expose Crate to the internet, put it behind HTTPS (Caddy, nginx, Traefik) and set `COOKIE_SECURE=1`.
