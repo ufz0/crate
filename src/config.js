@@ -49,7 +49,7 @@ export function loadConfig(overrides = {}) {
       { min: 1, max: 500 },
     ),
     maxCoverBytes: 8 * 1024 * 1024,
-    pageSize: intFrom(overrides.pageSize ?? env.PAGE_SIZE, 12, { min: 1, max: 60 }),
+    pageSize: intFrom(overrides.pageSize ?? env.PAGE_SIZE, 10, { min: 1, max: 500 }),
     secureCookies: boolFrom(overrides.secureCookies ?? env.COOKIE_SECURE, false),
   };
 }

@@ -726,6 +726,10 @@ select {
   flex: none;
 }
 
+.page-size-field {
+  flex: none;
+}
+
 .results-line {
   margin: 0 0 14px;
   color: var(--text-muted);

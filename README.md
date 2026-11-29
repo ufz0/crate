@@ -84,7 +84,7 @@ All settings are optional environment variables. Put them in a `.env` file next 
 | `MAX_UPLOAD_MB` | `1024` | Maximum size of one uploaded file, in MB (1 GB by default). |
 | `MAX_FILES_PER_UPLOAD` | `150` | Maximum number of files in one upload selection. |
 | `UPLOAD_CHUNK_MB` | `40` | Files above this size are sent in chunks via `/upload/init`, `/upload/chunk` and `/upload/complete`. Keep this below any proxy/Cloudflare request limit. |
-| `PAGE_SIZE` | `12` | Tracks per library page. |
+| `PAGE_SIZE` | `10` | Default tracks per library page; the library selector can change this per view. |
 | `TZ` | host timezone via `setup.sh`, otherwise `UTC` | Fallback timezone for server-rendered dates. Track times are localized in the visitor's browser. |
 | `COOKIE_SECURE` | `0` | Set to `1` when the site is served over HTTPS so the CSRF cookie gets the `Secure` flag. |
 
