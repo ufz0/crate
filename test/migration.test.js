@@ -7,7 +7,7 @@ import Database from 'better-sqlite3';
 import { loadConfig } from '../src/config.js';
 import { openDatabase } from '../src/db.js';
 
-test('a v1 account database is migrated to account-free v3 without losing tracks', () => {
+test('a v1 account database is migrated to account-free v4 without losing tracks', () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'crate-migration-'));
   const config = loadConfig({ dataDir });
   fs.mkdirSync(dataDir, { recursive: true });
@@ -106,9 +106,11 @@ test('a v1 account database is migrated to account-free v3 without losing tracks
     const columns = migrated.pragma('table_info(tracks)').map((column) => column.name);
     assert.ok(columns.includes('uploader_name'));
     assert.ok(columns.includes('bpm'));
+    assert.ok(columns.includes('bpm_source'));
     assert.ok(!columns.includes('uploader_id'));
     assert.equal(track.bpm, null);
-    assert.equal(migrated.pragma('user_version', { simple: true }), 3);
+    assert.equal(track.bpm_source, null);
+    assert.equal(migrated.pragma('user_version', { simple: true }), 4);
     assert.equal(migrated.pragma('foreign_keys', { simple: true }), 1);
   } finally {
     if (migrated?.open) migrated.close();
@@ -116,7 +118,7 @@ test('a v1 account database is migrated to account-free v3 without losing tracks
   }
 });
 
-test('a v2 database gains the BPM column without losing tracks', () => {
+test('a v2 database gains BPM metadata without losing tracks', () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'crate-migration-v2-'));
   const config = loadConfig({ dataDir });
   fs.mkdirSync(dataDir, { recursive: true });
@@ -181,7 +183,8 @@ test('a v2 database gains the BPM column without losing tracks', () => {
 
     const columns = migrated.pragma('table_info(tracks)').map((column) => column.name);
     assert.ok(columns.includes('bpm'));
-    assert.equal(migrated.pragma('user_version', { simple: true }), 3);
+    assert.ok(columns.includes('bpm_source'));
+    assert.equal(migrated.pragma('user_version', { simple: true }), 4);
   } finally {
     if (migrated?.open) migrated.close();
     fs.rmSync(dataDir, { recursive: true, force: true });

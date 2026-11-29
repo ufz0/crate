@@ -18,7 +18,8 @@
     "ejs": "^3.1.10",
     "express": "^5.3.0",
     "multer": "^2.5.0",
-    "music-metadata": "^13.0.2"
+    "music-metadata": "^13.0.2",
+    "music-tempo": "^1.0.3"
   },
   "devDependencies": {
     "adm-zip": "^0.6.1"

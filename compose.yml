@@ -15,8 +15,8 @@ services:
       HOST: 0.0.0.0
       DATA_DIR: /data
       TZ: "${TZ:-UTC}"
-      MAX_UPLOAD_MB: "${MAX_UPLOAD_MB:-250}"
-      MAX_FILES_PER_UPLOAD: "${MAX_FILES_PER_UPLOAD:-10}"
+      MAX_UPLOAD_MB: "${MAX_UPLOAD_MB:-1024}"
+      MAX_FILES_PER_UPLOAD: "${MAX_FILES_PER_UPLOAD:-150}"
       PAGE_SIZE: "${PAGE_SIZE:-12}"
       COOKIE_SECURE: "${COOKIE_SECURE:-0}"
     volumes:
@@ -25,7 +25,7 @@ services:
     stop_grace_period: 15s
     read_only: true
     tmpfs:
-      - /tmp:size=16m
+      - /tmp:size=64m
     security_opt:
       - no-new-privileges:true
     healthcheck:

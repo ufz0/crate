@@ -37,11 +37,11 @@ export function loadConfig(overrides = {}) {
     dbFile: path.join(dataDir, 'crate.db'),
     maxUploadBytes:
       overrides.maxUploadBytes ??
-      intFrom(env.MAX_UPLOAD_MB, 250, { min: 1, max: 2048 }) * 1024 * 1024,
+      intFrom(env.MAX_UPLOAD_MB, 1024, { min: 1, max: 8192 }) * 1024 * 1024,
     maxFilesPerUpload: intFrom(
       overrides.maxFilesPerUpload ?? env.MAX_FILES_PER_UPLOAD,
-      10,
-      { min: 1, max: 50 },
+      150,
+      { min: 1, max: 500 },
     ),
     maxCoverBytes: 8 * 1024 * 1024,
     pageSize: intFrom(overrides.pageSize ?? env.PAGE_SIZE, 12, { min: 1, max: 60 }),
