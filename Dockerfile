@@ -18,6 +18,7 @@ RUN npm ci --omit=dev --no-audit --no-fund \
 
 # ---------------------------------------------------------------------------
 # Runtime stage: small image, no build toolchain, runs as the node user.
+# ffmpeg is included for real BPM analysis of uploaded audio.
 # ---------------------------------------------------------------------------
 FROM node:24-bookworm-slim AS runtime
 
@@ -28,6 +29,10 @@ ENV NODE_ENV=production \
     NPM_CONFIG_UPDATE_NOTIFIER=false
 
 WORKDIR /app
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY --from=deps /app/node_modules ./node_modules
 COPY package.json ./

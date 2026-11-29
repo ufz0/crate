@@ -15,6 +15,7 @@ import {
   safeDownloadName,
   SUPPORTED_EXTENSIONS,
 } from '../audio.js';
+import { analyzeBpm } from '../bpm.js';
 import { HttpError, notFound } from '../errors.js';
 import { cleanText, isValidCsrf } from '../security.js';
 
@@ -278,6 +279,11 @@ export function createTracksRouter({ db, config }) {
       const genre = (useOverrides ? cleanText(fields.genre, 120) : '') || metadata.genre || null;
       const uploaderName = cleanText(fields.uploader_name, 60) || null;
 
+      const analyzedBpm = await analyzeBpm(tempPath, metadata.duration);
+      const bpm = analyzedBpm ?? metadata.bpm ?? null;
+      const bpmSource =
+        analyzedBpm != null ? 'analyzed' : metadata.bpm != null ? 'tag' : 'none';
+
       const storedName = `${crypto.randomUUID()}.${extension}`;
       destination = path.join(config.uploadsDir, storedName);
       await fsp.rename(tempPath, destination);
@@ -286,8 +292,9 @@ export function createTracksRouter({ db, config }) {
         .prepare(
           `INSERT INTO tracks
              (uploader_name, title, artist, album, genre, release_year, duration_sec,
-              bpm, original_name, stored_name, mime_type, size_bytes, sha256, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              bpm, bpm_source, original_name, stored_name, mime_type, size_bytes, sha256,
+              created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           uploaderName,
@@ -297,7 +304,8 @@ export function createTracksRouter({ db, config }) {
           genre,
           metadata.year,
           metadata.duration,
-          metadata.bpm,
+          bpm,
+          bpmSource,
           originalName,
           storedName,
           mimeForExtension(extension),

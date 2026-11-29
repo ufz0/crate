@@ -68,6 +68,46 @@ function makeWav({ title, artist, album, year, frequency = 440, seconds = 1 } = 
   return Buffer.concat([riff, body]);
 }
 
+function makeBeatWav({ bpm = 120, seconds = 20, sampleRate = 44100 } = {}) {
+  const samples = new Float32Array(sampleRate * seconds);
+  const interval = (60 / bpm) * sampleRate;
+
+  for (let beat = 0; beat * interval < samples.length; beat += 1) {
+    const start = Math.round(beat * interval);
+    for (let i = 0; i < 1200 && start + i < samples.length; i += 1) {
+      const envelope = Math.exp(-i / 180);
+      samples[start + i] +=
+        Math.sin((2 * Math.PI * 60 * i) / sampleRate) * envelope * 0.9;
+      if (i < 200) {
+        samples[start + i] +=
+          Math.sin((2 * Math.PI * 1800 * i) / sampleRate) * envelope * 0.4;
+      }
+    }
+  }
+
+  const dataSize = samples.length * 2;
+  const buffer = Buffer.alloc(44 + dataSize);
+  buffer.write('RIFF', 0);
+  buffer.writeUInt32LE(36 + dataSize, 4);
+  buffer.write('WAVE', 8);
+  buffer.write('fmt ', 12);
+  buffer.writeUInt32LE(16, 16);
+  buffer.writeUInt16LE(1, 20);
+  buffer.writeUInt16LE(1, 22);
+  buffer.writeUInt32LE(sampleRate, 24);
+  buffer.writeUInt32LE(sampleRate * 2, 28);
+  buffer.writeUInt16LE(2, 32);
+  buffer.writeUInt16LE(16, 34);
+  buffer.write('data', 36);
+  buffer.writeUInt32LE(dataSize, 40);
+
+  for (let i = 0; i < samples.length; i += 1) {
+    const value = Math.max(-32767, Math.min(32767, Math.round(samples[i] * 32767)));
+    buffer.writeInt16LE(value, 44 + i * 2);
+  }
+  return buffer;
+}
+
 function extractCsrf(html) {
   const match = html.match(/name="_csrf" value="([a-f0-9]{64})"/);
   assert.ok(match, 'expected a CSRF token in the page');
@@ -285,6 +325,7 @@ test('upload page is public and account routes are gone', async () => {
   assert.doesNotMatch(upload.html, /No account needed/i);
   assert.match(upload.html, /name="uploader_name"/);
   assert.match(upload.html, /name="audio"[^>]*multiple/);
+  assert.match(upload.html, /Up to 150 files, 2 MB each/);
   assert.match(upload.html, /data-upload-form/);
   assert.match(upload.html, /data-upload-selection-list/);
   assert.match(upload.html, /data-upload-spinner/);
@@ -693,6 +734,34 @@ test('multiple files can be uploaded in one form submission', async () => {
   assert.match(await notice.text(), /The files are in the crate/);
 });
 
+test('beat analysis derives BPM from the audio instead of tags', async () => {
+  const beatWav = makeBeatWav({ bpm: 120, seconds: 20 });
+  const csrf = await visitor.csrfFrom('/upload');
+  const upload = await visitor.postMultipart(
+    '/upload',
+    { _csrf: csrf, uploader_name: 'Beat Test' },
+    { buffer: beatWav, name: 'beat-120.wav' },
+  );
+
+  assert.equal(upload.status, 302);
+  const id = Number(upload.headers.get('location').match(/^\/tracks\/(\d+)/)[1]);
+  const stored = bundle.db
+    .prepare('SELECT bpm, bpm_source FROM tracks WHERE id = ?')
+    .get(id);
+  assert.equal(stored.bpm_source, 'analyzed');
+  assert.ok(
+    Math.abs(stored.bpm - 120) <= 2,
+    `expected an analyzed BPM near 120, got ${stored.bpm}`,
+  );
+
+  const page = await visitor.getPage(`/tracks/${id}`);
+  assert.match(
+    page.html,
+    /<dt>BPM<\/dt><dd>\d+(?:\.\d)?<\/dd>/,
+  );
+  assert.match(page.html, /audio\/wav/);
+});
+
 test('selected tracks download together as a zip archive', async () => {
   const first = bundle.db
     .prepare('SELECT download_count FROM tracks WHERE id = ?')
@@ -755,10 +824,11 @@ test('there is no delete endpoint and no account tables', async () => {
   const columns = bundle.db.pragma('table_info(tracks)').map((column) => column.name);
   assert.ok(columns.includes('uploader_name'));
   assert.ok(columns.includes('bpm'));
+  assert.ok(columns.includes('bpm_source'));
   assert.ok(!columns.includes('uploader_id'));
 
   const version = bundle.db.pragma('user_version', { simple: true });
-  assert.equal(version, 3);
+  assert.equal(version, 4);
 
   const csrf = await visitor.csrfFrom('/upload');
   const deletion = await fetch(`${base}/tracks/${tracks.taggedId}/delete`, {

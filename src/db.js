@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3';
 
-const CURRENT_VERSION = 3;
+const CURRENT_VERSION = 4;
 
 const TRACK_COLUMNS = `(
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -12,6 +12,7 @@ const TRACK_COLUMNS = `(
     release_year   INTEGER,
     duration_sec   REAL,
     bpm            REAL,
+    bpm_source     TEXT,
     original_name  TEXT NOT NULL,
     stored_name    TEXT NOT NULL UNIQUE,
     cover_name     TEXT,
@@ -104,9 +105,13 @@ function prepareSchema(db) {
     }
   }
 
-  // v3 added BPM metadata to existing track tables.
-  if (!columnNames(db, 'tracks').includes('bpm')) {
+  // v3 added BPM; v4 records whether it came from audio analysis.
+  const finalColumns = columnNames(db, 'tracks');
+  if (!finalColumns.includes('bpm')) {
     db.exec('ALTER TABLE tracks ADD COLUMN bpm REAL');
+  }
+  if (!finalColumns.includes('bpm_source')) {
+    db.exec('ALTER TABLE tracks ADD COLUMN bpm_source TEXT');
   }
   db.pragma(`user_version = ${CURRENT_VERSION}`);
 }
