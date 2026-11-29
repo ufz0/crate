@@ -10,7 +10,7 @@ Crate is a small, self-hosted music library built for **downloading**, with a li
 - Public uploads for MP3, FLAC, WAV, OGG, Opus, M4A, AAC, AIFF and WMA files.
 - Reads title, artist, album, genre, year, duration and embedded cover art from tags.
 - Optional display name per upload for attribution. It creates no account and is shown as "Anonymous" when empty.
-- A native browser preview player backed by HTTP byte-range streaming.
+- A custom Spotify-style preview player with play/pause, seek, volume, mute and ±10-second controls, backed by HTTP byte-range streaming.
 - Upload times are sent as Unix timestamps and rendered in the visitor's local timezone.
 - Serves the **original file as an attachment** with the correct name and MIME type when downloaded.
 - Light and dark themes, keyboard-friendly UI, mobile navigation.

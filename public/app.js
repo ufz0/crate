@@ -794,4 +794,192 @@
 
     syncSelectionState();
   }
+
+  /* ---------------------------------------------------------------- */
+  /* Custom preview player                                             */
+  /* ---------------------------------------------------------------- */
+
+  var player = document.querySelector('[data-player]');
+  if (player) {
+    var audio = player.querySelector('[data-player-audio]');
+    var toggle = player.querySelector('[data-player-toggle]');
+    var playIcon = player.querySelector('[data-player-play]');
+    var pauseIcon = player.querySelector('[data-player-pause]');
+    var backButton = player.querySelector('[data-player-back]');
+    var forwardButton = player.querySelector('[data-player-forward]');
+    var seek = player.querySelector('[data-player-seek]');
+    var volume = player.querySelector('[data-player-volume]');
+    var currentLabel = player.querySelector('[data-player-current]');
+    var durationLabel = player.querySelector('[data-player-duration]');
+    var muteButton = player.querySelector('[data-player-mute]');
+    var status = player.querySelector('[data-player-status]');
+    var volumeIcon = player.querySelector('[data-player-volume-icon]');
+    var mutedIcon = player.querySelector('[data-player-muted-icon]');
+    var fallbackDuration = Number(audio.getAttribute('data-duration')) || 0;
+    var duration = fallbackDuration;
+
+    function formatPlaybackTime(seconds) {
+      var total = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
+      var hours = Math.floor(total / 3600);
+      var minutes = Math.floor((total % 3600) / 60);
+      var secs = total % 60;
+      var pad = function (value) {
+        return value < 10 ? '0' + value : String(value);
+      };
+      return hours > 0
+        ? hours + ':' + pad(minutes) + ':' + pad(secs)
+        : minutes + ':' + pad(secs);
+    }
+
+    function setRangeFill(range, percent) {
+      var clamped = Math.max(0, Math.min(100, percent));
+      range.style.setProperty('--range-progress', clamped + '%');
+    }
+
+    function audioDuration() {
+      return Number.isFinite(audio.duration) && audio.duration > 0
+        ? audio.duration
+        : duration;
+    }
+
+    function updateTimeline() {
+      var total = audioDuration();
+      var current = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+      var percent = total > 0 ? (current / total) * 100 : 0;
+      seek.value = String(Math.round(percent * 10));
+      setRangeFill(seek, percent);
+      currentLabel.textContent = formatPlaybackTime(current);
+      if (total > 0) {
+        duration = total;
+        durationLabel.textContent = formatPlaybackTime(total);
+      }
+    }
+
+    function syncPlayState() {
+      var playing = !audio.paused;
+      playIcon.hidden = playing;
+      pauseIcon.hidden = !playing;
+      toggle.setAttribute('aria-pressed', String(playing));
+      var label = playing ? 'Pause preview' : 'Play preview';
+      toggle.setAttribute('aria-label', label);
+      toggle.setAttribute('title', label);
+    }
+
+    function syncMuteState() {
+      var muted = audio.muted || audio.volume === 0;
+      volumeIcon.hidden = muted;
+      mutedIcon.hidden = !muted;
+      muteButton.setAttribute('aria-pressed', String(muted));
+      var label = muted ? 'Unmute preview' : 'Mute preview';
+      muteButton.setAttribute('aria-label', label);
+      muteButton.setAttribute('title', label);
+      setRangeFill(volume, muted ? 0 : audio.volume * 100);
+    }
+
+    function showPlayerError(message) {
+      status.hidden = false;
+      status.textContent = message;
+      toggle.disabled = true;
+      seek.disabled = true;
+    }
+
+    function seekBy(seconds) {
+      var total = audioDuration();
+      var target = Math.max(0, Math.min(total || Infinity, audio.currentTime + seconds));
+      try {
+        audio.currentTime = target;
+      } catch (error) {
+        // The stream may not be seekable until metadata has loaded.
+      }
+      updateTimeline();
+    }
+
+    audio.volume = 0.8;
+    durationLabel.textContent = formatPlaybackTime(fallbackDuration);
+    setRangeFill(seek, 0);
+    syncMuteState();
+    syncPlayState();
+
+    audio.addEventListener('loadedmetadata', function () {
+      var total = audioDuration();
+      if (total > 0) duration = total;
+      seek.disabled = false;
+      updateTimeline();
+    });
+
+    audio.addEventListener('durationchange', updateTimeline);
+    audio.addEventListener('timeupdate', updateTimeline);
+    audio.addEventListener('play', syncPlayState);
+    audio.addEventListener('pause', syncPlayState);
+    audio.addEventListener('ended', function () {
+      syncPlayState();
+      updateTimeline();
+    });
+    audio.addEventListener('volumechange', syncMuteState);
+    audio.addEventListener('error', function () {
+      showPlayerError('Preview unavailable. Download the file instead.');
+    });
+
+    toggle.addEventListener('click', function () {
+      if (audio.paused) {
+        if (audio.ended) {
+          try {
+            audio.currentTime = 0;
+          } catch (error) {
+            // Ignore if the media is not seekable yet.
+          }
+        }
+        var playback = audio.play();
+        if (playback && typeof playback.catch === 'function') {
+          playback.catch(function () {
+            showPlayerError('Playback could not start. Try the download instead.');
+          });
+        }
+      } else {
+        audio.pause();
+      }
+    });
+
+    backButton.addEventListener('click', function () {
+      seekBy(-10);
+    });
+
+    forwardButton.addEventListener('click', function () {
+      seekBy(10);
+    });
+
+    seek.addEventListener('input', function () {
+      var total = audioDuration();
+      var percent = Number(seek.value) / 10;
+      setRangeFill(seek, percent);
+      if (total > 0) {
+        var target = (percent / 100) * total;
+        currentLabel.textContent = formatPlaybackTime(target);
+        try {
+          audio.currentTime = target;
+        } catch (error) {
+          // Ignore a seek before the media is ready.
+        }
+      }
+    });
+
+    seek.addEventListener('change', updateTimeline);
+
+    volume.addEventListener('input', function () {
+      audio.muted = false;
+      audio.volume = Number(volume.value) / 100;
+    });
+
+    muteButton.addEventListener('click', function () {
+      if (audio.muted) {
+        audio.muted = false;
+        if (audio.volume === 0) {
+          audio.volume = 0.8;
+          volume.value = '80';
+        }
+      } else {
+        audio.muted = true;
+      }
+    });
+  }
 })();

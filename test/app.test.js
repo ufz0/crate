@@ -376,10 +376,14 @@ test('tagged audio is stored with a display name and downloadable as an attachme
   assert.doesNotMatch(trackPage.html, /\b(?:AM|PM)\b/);
   assert.match(trackPage.html, /audio\/wav/);
   assert.match(trackPage.html, /Download file/);
-  assert.match(trackPage.html, /Preview it here, or download the original file/);
-  assert.match(trackPage.html, /<audio class="preview-player"/);
+  assert.match(trackPage.html, /Download the original, or use the player at the bottom/);
+  assert.match(trackPage.html, /body class="has-player"/);
+  assert.match(trackPage.html, /data-player-toggle/);
+  assert.match(trackPage.html, /data-player-seek/);
+  assert.match(trackPage.html, /data-player-volume/);
   assert.match(trackPage.html, new RegExp(`/tracks/${tracks.taggedId}/stream`));
-  assert.match(trackPage.html, /Preview playback depends on your browser/);
+  assert.doesNotMatch(trackPage.html, /<audio\b[^>]*\bcontrols\b/is);
+  assert.doesNotMatch(trackPage.html, /preview-player/);
   assert.doesNotMatch(trackPage.html, /<dialog/i);
   assert.doesNotMatch(trackPage.html, /Remove file/);
 
