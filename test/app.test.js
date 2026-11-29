@@ -263,6 +263,7 @@ test('library is public, account-free and download-focused', async () => {
   assert.doesNotMatch(html, /<audio[\s>]/i);
   assert.match(response.headers.get('content-security-policy'), /media-src 'self'/);
   assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(response.headers.get('cache-control'), 'no-store');
 
   const cookies = response.headers.getSetCookie();
   assert.ok(cookies.length > 0);
@@ -355,6 +356,13 @@ test('tagged audio is stored with a display name and downloadable as an attachme
 
   const trackPage = await visitor.getPage(`/tracks/${tracks.taggedId}`);
   assert.equal(trackPage.response.status, 200);
+  const unixMatch = trackPage.html.match(/data-unix-timestamp="(\d+)"/);
+  assert.ok(unixMatch, 'track page should expose a Unix upload timestamp');
+  assert.ok(
+    Math.abs(Date.now() / 1000 - Number(unixMatch[1])) < 300,
+    'the Unix upload timestamp should be the real current time',
+  );
+  assert.match(trackPage.html, /\/app\.js\?v=[a-z0-9]+/);
   assert.match(trackPage.html, /Tagged Evening/);
   assert.match(trackPage.html, /The Testers/);
   assert.match(trackPage.html, /Fixture Album/);

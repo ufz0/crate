@@ -8,8 +8,8 @@
   <meta name="theme-color" content="#FAF9F5" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#262624" media="(prefers-color-scheme: dark)">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/styles.css">
-  <script src="/theme-init.js"></script>
+  <link rel="stylesheet" href="/styles.css?v=<%= assetVersion %>">
+  <script src="/theme-init.js?v=<%= assetVersion %>"></script>
 </head>
 <body class="<%= typeof bodyClass !== 'undefined' ? bodyClass : '' %>">
   <a class="skip-link" href="#main">Skip to content</a>

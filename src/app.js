@@ -43,6 +43,7 @@ export function createApp(overrides = {}) {
 
   app.locals.secureCookies = config.secureCookies;
   app.locals.appName = 'Crate';
+  app.locals.assetVersion = Date.now().toString(36);
   app.locals.maxUploadMb = Math.max(1, Math.round(config.maxUploadBytes / 1024 / 1024));
 
   app.use((req, res, next) => {
@@ -74,6 +75,9 @@ export function createApp(overrides = {}) {
 
   app.use((req, res, next) => {
     req.cookies = parseCookies(req.headers.cookie);
+    // Dynamic pages must not be cached, so a redeploy immediately points at
+    // the new cache-busted asset URLs. Downloads/streams override this header.
+    res.set('Cache-Control', 'no-store');
     res.locals.csrfToken = ensureCsrfCookie(req, res);
     res.locals.currentPath = req.path;
     res.locals.notice = Object.hasOwn(NOTICES, req.query.notice)
