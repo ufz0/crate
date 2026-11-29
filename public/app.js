@@ -315,6 +315,10 @@
       1,
       Number.parseInt(uploadForm.getAttribute('data-max-files'), 10) || 1,
     );
+    var chunkSize = Math.max(
+      0,
+      Number.parseInt(uploadForm.getAttribute('data-chunk-size'), 10) || 0,
+    );
 
     function fileKey(file) {
       return file.name + '\u0000' + file.size + '\u0000' + file.lastModified;
@@ -631,19 +635,29 @@
       renderSelection();
     }
 
-    function gatherFields(singleFile) {
-      var data = new FormData();
-      data.append('_csrf', csrfInput ? csrfInput.value : '');
+    function appendCommonFields(target, singleFile) {
+      target.append('_csrf', csrfInput ? csrfInput.value : '');
       var uploader = uploadForm.querySelector('input[name="uploader_name"]');
       if (uploader && uploader.value.trim()) {
-        data.append('uploader_name', uploader.value.trim());
+        target.append('uploader_name', uploader.value.trim());
       }
       if (singleFile) {
         ['title', 'artist', 'album', 'genre'].forEach(function (name) {
           var field = uploadForm.querySelector('[name="' + name + '"]');
-          if (field && field.value.trim()) data.append(name, field.value);
+          if (field && field.value.trim()) target.append(name, field.value);
         });
       }
+    }
+
+    function gatherFields(singleFile) {
+      var data = new FormData();
+      appendCommonFields(data, singleFile);
+      return data;
+    }
+
+    function gatherPlainFields(singleFile) {
+      var data = new URLSearchParams();
+      appendCommonFields(data, singleFile);
       return data;
     }
 
@@ -651,6 +665,53 @@
       return new Promise(function (resolve) {
         setTimeout(resolve, ms);
       });
+    }
+
+    async function postFormJson(url, fields, attempts) {
+      var last = null;
+      var maxAttempts = attempts || 3;
+
+      for (var attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        try {
+          var response = await fetch(url, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded',
+              Accept: 'application/json',
+            },
+            body: fields.toString(),
+            credentials: 'same-origin',
+          });
+          var payload = null;
+          try {
+            payload = await response.json();
+          } catch (error) {
+            payload = null;
+          }
+
+          if (response.ok && payload && payload.ok) {
+            return { ok: true, data: payload };
+          }
+
+          var retryable = [408, 425, 429, 500, 502, 503, 504].includes(response.status);
+          var message =
+            payload && payload.error
+              ? payload.error
+              : 'Upload failed with status ' + response.status + '.';
+          if (response.status === 413) {
+            retryable = false;
+            message =
+              'Upload rejected as too large (HTTP 413). Check the Crate limit and any reverse-proxy upload limit.';
+          }
+          last = { ok: false, error: message, retryable: retryable };
+          if (!retryable || attempt === maxAttempts) return last;
+        } catch (error) {
+          last = { ok: false, error: 'Network error while uploading.', retryable: true };
+          if (attempt === maxAttempts) return last;
+        }
+        await wait(attempt === 1 ? 1000 : 2500);
+      }
+      return last;
     }
 
     function uploadOne(item, singleFile) {
@@ -716,6 +777,140 @@
       });
     }
 
+    function uploadChunk(item, uploadId, index, blob, chunkSize) {
+      return new Promise(function (resolve) {
+        var xhr = new XMLHttpRequest();
+        var data = new FormData();
+        data.append('_csrf', csrfInput ? csrfInput.value : '');
+        data.append('uploadId', uploadId);
+        data.append('index', String(index));
+        data.append('chunk', blob, item.file.name + '.part');
+
+        xhr.open('POST', '/upload/chunk', true);
+        xhr.timeout = 6 * 60 * 60 * 1000;
+        xhr.setRequestHeader('Accept', 'application/json');
+        xhr.upload.addEventListener('progress', function (event) {
+          if (!event.lengthComputable) return;
+          var loaded = index * chunkSize + event.loaded;
+          item.retrying = false;
+          item.progress = Math.min(98, Math.round((loaded / item.file.size) * 100));
+          item.processing = false;
+          applyItemState(item);
+        });
+        xhr.upload.addEventListener('load', function () {
+          item.retrying = false;
+          item.progress = Math.min(
+            98,
+            Math.round((((index + 1) * chunkSize) / item.file.size) * 100),
+          );
+          item.processing = false;
+          applyItemState(item);
+        });
+        xhr.addEventListener('load', function () {
+          var payload = null;
+          try {
+            payload = JSON.parse(xhr.responseText);
+          } catch (error) {
+            payload = null;
+          }
+          if (xhr.status >= 200 && xhr.status < 300 && payload && payload.ok) {
+            resolve({ ok: true });
+            return;
+          }
+
+          var retryable =
+            xhr.status === 0 || [408, 425, 429, 500, 502, 503, 504].includes(xhr.status);
+          var message =
+            payload && payload.error
+              ? payload.error
+              : 'Upload chunk failed with status ' + xhr.status + '.';
+          if (xhr.status === 413) {
+            retryable = false;
+            message =
+              'This upload chunk was rejected as too large (HTTP 413). Lower UPLOAD_CHUNK_MB or raise the proxy limit.';
+          }
+          resolve({ ok: false, error: message, retryable: retryable });
+        });
+        xhr.addEventListener('error', function () {
+          resolve({ ok: false, error: 'Network error while uploading a chunk.', retryable: true });
+        });
+        xhr.addEventListener('timeout', function () {
+          resolve({ ok: false, error: 'The upload chunk timed out.', retryable: true });
+        });
+        xhr.addEventListener('abort', function () {
+          resolve({ ok: false, error: 'Upload cancelled.', retryable: false });
+        });
+        xhr.send(data);
+      });
+    }
+
+    async function uploadChunked(item, singleFile) {
+      var initFields = new URLSearchParams();
+      initFields.append('_csrf', csrfInput ? csrfInput.value : '');
+      initFields.append('filename', item.file.name);
+      initFields.append('size', String(item.file.size));
+
+      var init = await postFormJson('/upload/init', initFields, 3);
+      if (!init.ok) {
+        return { ok: false, error: init.error, retryable: false };
+      }
+
+      var uploadId = init.data.uploadId;
+      var serverChunkSize = Number(init.data.chunkSize) || chunkSize;
+      var totalChunks = Number(init.data.totalChunks);
+      if (!uploadId || !Number.isFinite(serverChunkSize) || totalChunks <= 0) {
+        return { ok: false, error: 'The server returned an invalid chunked upload.', retryable: false };
+      }
+
+      for (var index = 0; index < totalChunks; index += 1) {
+        var start = index * serverChunkSize;
+        var end = Math.min(start + serverChunkSize, item.file.size);
+        var blob = item.file.slice(start, end);
+        var chunkResult = null;
+
+        for (var attempt = 1; attempt <= 3; attempt += 1) {
+          item.attempt = attempt;
+          item.retrying = attempt > 1;
+          if (attempt > 1) {
+            item.progress = Math.min(98, Math.round((start / item.file.size) * 100));
+            item.processing = false;
+            applyItemState(item);
+            await wait(attempt === 2 ? 1000 : 2500);
+          }
+
+          chunkResult = await uploadChunk(item, uploadId, index, blob, serverChunkSize);
+          if (chunkResult.ok || !chunkResult.retryable || attempt === 3) break;
+        }
+
+        if (!chunkResult || !chunkResult.ok) {
+          return {
+            ok: false,
+            error: chunkResult ? chunkResult.error : 'The upload chunk failed.',
+            retryable: false,
+          };
+        }
+      }
+
+      item.retrying = false;
+      item.progress = 99;
+      item.processing = true;
+      applyItemState(item);
+
+      var completeFields = gatherPlainFields(singleFile);
+      completeFields.append('uploadId', uploadId);
+      var complete = await postFormJson('/upload/complete', completeFields, 3);
+      return complete.ok
+        ? complete
+        : { ok: false, error: complete.error, retryable: false };
+    }
+
+    function uploadAttempt(item, singleFile) {
+      if (chunkSize > 0 && item.file.size > chunkSize) {
+        return uploadChunked(item, singleFile);
+      }
+      return uploadOne(item, singleFile);
+    }
+
     async function runUploads(items) {
       uploading = true;
       setSubmitBusy(true, 'Uploading 1 of ' + items.length + '…');
@@ -773,7 +968,7 @@
               await wait(attempt === 2 ? 1000 : 2500);
             }
 
-            result = await uploadOne(item, singleFile);
+            result = await uploadAttempt(item, singleFile);
             item.processing = false;
 
             if (result.ok || !result.retryable || attempt === 3) break;

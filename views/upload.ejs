@@ -15,7 +15,7 @@
   </div>
 <% } %>
 
-<form class="form-card" method="post" action="/upload" enctype="multipart/form-data" data-upload-form data-max-files="<%= maxFiles %>">
+<form class="form-card" method="post" action="/upload" enctype="multipart/form-data" data-upload-form data-max-files="<%= maxFiles %>" data-chunk-size="<%= chunkSizeBytes %>">
   <input type="hidden" name="_csrf" value="<%= csrfToken %>">
 
   <div class="dropzone" data-dropzone>

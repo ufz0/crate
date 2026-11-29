@@ -34,10 +34,15 @@ export function loadConfig(overrides = {}) {
     uploadsDir: path.join(dataDir, 'uploads'),
     coversDir: path.join(dataDir, 'covers'),
     tmpDir: path.join(dataDir, 'tmp'),
+    chunksDir: path.join(dataDir, 'tmp', 'chunks'),
+    completedDir: path.join(dataDir, 'tmp', 'completed'),
     dbFile: path.join(dataDir, 'crate.db'),
     maxUploadBytes:
       overrides.maxUploadBytes ??
       intFrom(env.MAX_UPLOAD_MB, 1024, { min: 1, max: 8192 }) * 1024 * 1024,
+    chunkSizeBytes:
+      overrides.chunkSizeBytes ??
+      intFrom(env.UPLOAD_CHUNK_MB, 40, { min: 1, max: 95 }) * 1024 * 1024,
     maxFilesPerUpload: intFrom(
       overrides.maxFilesPerUpload ?? env.MAX_FILES_PER_UPLOAD,
       150,
@@ -50,7 +55,14 @@ export function loadConfig(overrides = {}) {
 }
 
 export function prepareStorage(config) {
-  for (const dir of [config.dataDir, config.uploadsDir, config.coversDir, config.tmpDir]) {
+  for (const dir of [
+    config.dataDir,
+    config.uploadsDir,
+    config.coversDir,
+    config.tmpDir,
+    config.chunksDir,
+    config.completedDir,
+  ]) {
     fs.mkdirSync(dir, { recursive: true });
   }
 }

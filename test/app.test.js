@@ -244,7 +244,7 @@ class Client {
     const list = Array.isArray(files) ? files : files ? [files] : [];
     for (const file of list) {
       form.append(
-        'audio',
+        options.fieldName ?? 'audio',
         new Blob([file.buffer], { type: file.type ?? 'audio/wav' }),
         file.name,
       );
@@ -252,6 +252,17 @@ class Client {
     const headers = {};
     if (options.json) headers.accept = 'application/json';
     return this.request(pathname, { method: 'POST', body: form, headers });
+  }
+
+  async postFormJson(pathname, fields) {
+    return this.request(pathname, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        accept: 'application/json',
+      },
+      body: new URLSearchParams(fields).toString(),
+    });
   }
 }
 
@@ -271,6 +282,7 @@ before(async () => {
   bundle = createApp({
     dataDir: tempDir,
     maxUploadBytes: 2 * 1024 * 1024,
+    chunkSizeBytes: 100 * 1024,
     pageSize: 2,
     secureCookies: false,
     env: 'test',
@@ -328,6 +340,7 @@ test('upload page is public and account routes are gone', async () => {
   assert.match(upload.html, /Up to 150 files, 2 MB each/);
   assert.match(upload.html, /data-upload-form/);
   assert.match(upload.html, /data-upload-selection-list/);
+  assert.match(upload.html, /data-chunk-size="102400"/);
   assert.match(upload.html, /data-upload-spinner/);
   assert.match(upload.html, /data-upload-submit-label/);
   assert.doesNotMatch(upload.html, /data-upload-queue/);
@@ -762,6 +775,62 @@ test('beat analysis derives BPM from the audio instead of tags', async () => {
   assert.match(page.html, /audio\/wav/);
 });
 
+test('large files can be uploaded in resumable chunks', async () => {
+  const chunkedWav = makeBeatWav({ bpm: 128, seconds: 20 });
+  const csrf = await visitor.csrfFrom('/upload');
+
+  const initResponse = await visitor.postFormJson('/upload/init', {
+    _csrf: csrf,
+    filename: 'chunked-128.wav',
+    size: String(chunkedWav.length),
+  });
+  assert.equal(initResponse.status, 200);
+  const init = await initResponse.json();
+  assert.equal(init.ok, true);
+  assert.equal(init.chunkSize, 100 * 1024);
+  assert.equal(init.totalChunks, Math.ceil(chunkedWav.length / (100 * 1024)));
+
+  for (let index = 0; index < init.totalChunks; index += 1) {
+    const start = index * init.chunkSize;
+    const end = Math.min(start + init.chunkSize, chunkedWav.length);
+    const chunk = await visitor.postMultipart(
+      '/upload/chunk',
+      { _csrf: csrf, uploadId: init.uploadId, index: String(index) },
+      {
+        buffer: chunkedWav.subarray(start, end),
+        name: 'chunk.part',
+        type: 'application/octet-stream',
+      },
+      { fieldName: 'chunk', json: true },
+    );
+    assert.equal(chunk.status, 200, `chunk ${index} failed`);
+    assert.equal((await chunk.json()).ok, true);
+  }
+
+  const completeResponse = await visitor.postFormJson('/upload/complete', {
+    _csrf: csrf,
+    uploadId: init.uploadId,
+    uploader_name: 'Chunk Test',
+  });
+  assert.equal(completeResponse.status, 200);
+  const completed = await completeResponse.json();
+  assert.equal(completed.ok, true);
+  assert.equal(completed.duplicate, false);
+  assert.match(completed.track.url, /^\/tracks\/\d+$/);
+
+  const retryResponse = await visitor.postFormJson('/upload/complete', {
+    _csrf: csrf,
+    uploadId: init.uploadId,
+  });
+  assert.equal(retryResponse.status, 200);
+  const retried = await retryResponse.json();
+  assert.equal(retried.track.url, completed.track.url);
+
+  const page = await visitor.getPage(completed.track.url);
+  assert.match(page.html, /Chunk Test|Chunked Test/);
+  assert.match(page.html, /<dt>BPM<\/dt><dd>\d+(?:\.\d)?<\/dd>/);
+});
+
 test('selected tracks download together as a zip archive', async () => {
   const first = bundle.db
     .prepare('SELECT download_count FROM tracks WHERE id = ?')
@@ -895,5 +964,24 @@ test('the database and files live under the configured data directory', () => {
   assert.ok(fs.existsSync(path.join(tempDir, 'crate.db')));
   assert.ok(fs.existsSync(path.join(tempDir, 'uploads')));
   assert.ok(fs.existsSync(path.join(tempDir, 'tmp')));
-  assert.equal(fs.readdirSync(path.join(tempDir, 'tmp')).length, 0);
+
+  function collectFiles(dir) {
+    const result = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) result.push(...collectFiles(fullPath));
+      else result.push(fullPath);
+    }
+    return result;
+  }
+
+  const temporaryFiles = collectFiles(path.join(tempDir, 'tmp')).filter((file) =>
+    /\.(upload|assembled)$/.test(file),
+  );
+  assert.deepEqual(temporaryFiles, []);
+
+  const chunksDir = path.join(tempDir, 'tmp', 'chunks');
+  if (fs.existsSync(chunksDir)) {
+    assert.equal(fs.readdirSync(chunksDir).length, 0);
+  }
 });
