@@ -38,6 +38,7 @@
       <% if (track.duration_sec) { %>
         <div class="meta-row"><dt>Length</dt><dd><%= formatDuration(track.duration_sec) %></dd></div>
       <% } %>
+      <div class="meta-row"><dt>BPM</dt><dd><%= track.bpm ? (Number.isInteger(track.bpm) ? track.bpm : Number(track.bpm).toFixed(1)) : '—' %></dd></div>
       <div class="meta-row">
         <dt>File</dt>
         <dd class="meta-file">

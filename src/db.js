@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3';
 
-const CURRENT_VERSION = 2;
+const CURRENT_VERSION = 3;
 
 const TRACK_COLUMNS = `(
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -11,6 +11,7 @@ const TRACK_COLUMNS = `(
     genre          TEXT,
     release_year   INTEGER,
     duration_sec   REAL,
+    bpm            REAL,
     original_name  TEXT NOT NULL,
     stored_name    TEXT NOT NULL UNIQUE,
     cover_name     TEXT,
@@ -70,7 +71,6 @@ function migrateFromAccounts(db) {
     db.exec(INDEXES);
     db.exec('DROP TABLE IF EXISTS sessions');
     db.exec('DROP TABLE IF EXISTS users');
-    db.pragma(`user_version = ${CURRENT_VERSION}`);
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');
@@ -92,20 +92,23 @@ function prepareSchema(db) {
     db.exec(INDEXES);
     db.exec('DROP TABLE IF EXISTS sessions');
     db.exec('DROP TABLE IF EXISTS users');
-    db.pragma(`user_version = ${CURRENT_VERSION}`);
-    return;
+  } else {
+    const columns = columnNames(db, 'tracks');
+    if (columns.includes('uploader_id')) {
+      migrateFromAccounts(db);
+    } else {
+      db.exec(TRACKS_TABLE);
+      db.exec(INDEXES);
+      db.exec('DROP TABLE IF EXISTS sessions');
+      db.exec('DROP TABLE IF EXISTS users');
+    }
   }
 
-  const columns = columnNames(db, 'tracks');
-  if (columns.includes('uploader_id')) {
-    migrateFromAccounts(db);
-  } else {
-    db.exec(TRACKS_TABLE);
-    db.exec(INDEXES);
-    db.exec('DROP TABLE IF EXISTS sessions');
-    db.exec('DROP TABLE IF EXISTS users');
-    db.pragma(`user_version = ${CURRENT_VERSION}`);
+  // v3 added BPM metadata to existing track tables.
+  if (!columnNames(db, 'tracks').includes('bpm')) {
+    db.exec('ALTER TABLE tracks ADD COLUMN bpm REAL');
   }
+  db.pragma(`user_version = ${CURRENT_VERSION}`);
 }
 
 export function openDatabase(config) {
