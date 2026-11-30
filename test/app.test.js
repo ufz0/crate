@@ -1006,3 +1006,137 @@ test('the database and files live under the configured data directory', () => {
     assert.equal(fs.readdirSync(chunksDir).length, 0);
   }
 });
+
+test('malformed CSRF tokens are rejected with a 403, not a server error', async () => {
+  const csrf = await visitor.csrfFrom('/upload');
+  const malformed = `${csrf.slice(0, 63)}é`;
+
+  const init = await visitor.postFormJson('/upload/init', {
+    _csrf: malformed,
+    filename: 'bad-token.wav',
+    size: '100',
+  });
+  assert.equal(init.status, 403);
+  assert.equal((await init.json()).ok, false);
+
+  const upload = await visitor.postMultipart(
+    '/upload',
+    { _csrf: malformed },
+    { buffer: taggedWav, name: 'bad-token.wav' },
+    { json: true },
+  );
+  assert.equal(upload.status, 403);
+  assert.equal((await upload.json()).ok, false);
+
+  const complete = await visitor.postFormJson('/upload/complete', {
+    _csrf: malformed,
+    uploadId: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+  });
+  assert.equal(complete.status, 403);
+  assert.equal((await complete.json()).ok, false);
+});
+
+test('upload completion rejects an unparsed body without a server error', async () => {
+  const response = await fetch(`${base}/upload/complete`, { method: 'POST' });
+
+  assert.equal(response.status, 403);
+  assert.equal((await response.json()).ok, false);
+});
+
+test('non-audio MIME types are never served inline', async () => {
+  const evilHtml = Buffer.from('<!doctype html><script>alert(1)</script>', 'utf8');
+  const storedName = 'legacy-danger.html';
+  fs.writeFileSync(path.join(bundle.config.uploadsDir, storedName), evilHtml);
+  fs.writeFileSync(path.join(bundle.config.coversDir, storedName), evilHtml);
+
+  const inserted = bundle.db
+    .prepare(
+      `INSERT INTO tracks
+         (title, artist, original_name, stored_name, cover_name, mime_type,
+          size_bytes, sha256, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      'Legacy Danger',
+      'Unknown',
+      'legacy-danger.html',
+      storedName,
+      storedName,
+      'text/html',
+      evilHtml.length,
+      'c'.repeat(64),
+      new Date().toISOString(),
+    );
+  const id = Number(inserted.lastInsertRowid);
+
+  const stream = await fetch(`${base}/tracks/${id}/stream`);
+  assert.equal(stream.status, 200);
+  assert.equal(stream.headers.get('content-type'), 'application/octet-stream');
+  assert.match(stream.headers.get('content-disposition'), /^attachment;/);
+  assert.ok(Buffer.from(await stream.arrayBuffer()).equals(evilHtml));
+
+  const download = await fetch(`${base}/tracks/${id}/download`);
+  assert.equal(download.headers.get('content-type'), 'application/octet-stream');
+  assert.match(download.headers.get('content-disposition'), /^attachment;/);
+  await download.arrayBuffer();
+
+  const cover = await fetch(`${base}/tracks/${id}/cover`);
+  assert.equal(cover.status, 404);
+});
+
+test('inconsistent chunk manifests are rejected', async () => {
+  const csrf = await visitor.csrfFrom('/upload');
+  const uploadId = '11111111-1111-4111-8111-111111111111';
+  const directory = path.join(bundle.config.chunksDir, uploadId);
+  fs.mkdirSync(directory, { recursive: true });
+  fs.writeFileSync(
+    path.join(directory, 'manifest.json'),
+    JSON.stringify({
+      id: uploadId,
+      filename: 'inconsistent.wav',
+      size: 1000,
+      chunkSize: 100,
+      totalChunks: 1,
+      createdAt: new Date().toISOString(),
+    }),
+  );
+
+  const response = await visitor.postFormJson('/upload/complete', {
+    _csrf: csrf,
+    uploadId,
+  });
+
+  assert.equal(response.status, 404);
+  assert.equal((await response.json()).ok, false);
+});
+
+test('HEAD requests do not count as downloads', async () => {
+  const before = bundle.db
+    .prepare('SELECT download_count FROM tracks WHERE id = ?')
+    .get(tracks.taggedId).download_count;
+
+  const download = await fetch(`${base}/tracks/${tracks.taggedId}/download`, {
+    method: 'HEAD',
+  });
+  assert.equal(download.status, 200);
+  assert.equal(download.headers.get('content-length'), String(taggedWav.length));
+
+  const after = bundle.db
+    .prepare('SELECT download_count FROM tracks WHERE id = ?')
+    .get(tracks.taggedId).download_count;
+  assert.equal(after, before);
+
+  const bulkBefore = bundle.db
+    .prepare('SELECT download_count FROM tracks WHERE id = ?')
+    .get(tracks.coverId).download_count;
+  const bulk = await fetch(
+    `${base}/tracks/bulk-download?ids=${tracks.taggedId},${tracks.coverId}`,
+    { method: 'HEAD' },
+  );
+  assert.equal(bulk.status, 200);
+  assert.equal(bulk.headers.get('content-type'), 'application/zip');
+  const bulkAfter = bundle.db
+    .prepare('SELECT download_count FROM tracks WHERE id = ?')
+    .get(tracks.coverId).download_count;
+  assert.equal(bulkAfter, bulkBefore);
+});

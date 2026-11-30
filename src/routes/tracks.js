@@ -8,11 +8,13 @@ import multer from 'multer';
 import { ZipArchive } from 'archiver';
 import {
   contentDisposition,
+  coverMimeType,
   extensionOf,
   hashFile,
   looksLikeAudio,
   mimeForExtension,
   readAudioMetadata,
+  safeAudioMimeType,
   safeDownloadName,
   SUPPORTED_EXTENSIONS,
 } from '../audio.js';
@@ -297,6 +299,11 @@ export function createTracksRouter({ db, config }) {
     try {
       const manifest = JSON.parse(await fsp.readFile(manifestPath(uploadId), 'utf8'));
       if (
+        !manifest ||
+        typeof manifest !== 'object' ||
+        typeof manifest.filename !== 'string' ||
+        manifest.filename.length === 0 ||
+        manifest.filename.length > 200 ||
         manifest.id !== uploadId ||
         !Number.isSafeInteger(manifest.size) ||
         !Number.isSafeInteger(manifest.chunkSize) ||
@@ -304,7 +311,9 @@ export function createTracksRouter({ db, config }) {
         manifest.size <= 0 ||
         manifest.size > config.maxUploadBytes ||
         manifest.chunkSize <= 0 ||
-        manifest.totalChunks <= 0
+        manifest.totalChunks <= 0 ||
+        manifest.totalChunks > 5000 ||
+        manifest.totalChunks !== Math.ceil(manifest.size / manifest.chunkSize)
       ) {
         return null;
       }
@@ -581,7 +590,8 @@ export function createTracksRouter({ db, config }) {
         });
       }
 
-      const filename = safeDownloadName(String(req.body.filename ?? ''), 'audio');
+      const body = req.body ?? {};
+      const filename = safeDownloadName(String(body.filename ?? ''), 'audio');
       const extension = extensionOf(filename);
       if (!SUPPORTED_EXTENSIONS.includes(extension)) {
         return res.status(400).json({
@@ -591,7 +601,7 @@ export function createTracksRouter({ db, config }) {
         });
       }
 
-      const size = Number(req.body.size);
+      const size = Number(body.size);
       if (!Number.isSafeInteger(size) || size <= 0) {
         return res.status(400).json({ ok: false, error: 'The file size is invalid.' });
       }
@@ -646,8 +656,9 @@ export function createTracksRouter({ db, config }) {
         return res.status(400).json({ ok: false, error: 'No upload chunk was received.' });
       }
 
-      const uploadId = String(req.body.uploadId ?? '');
-      const index = Number(req.body.index);
+      const body = req.body ?? {};
+      const uploadId = String(body.uploadId ?? '');
+      const index = Number(body.index);
       if (!CHUNK_ID_RE.test(uploadId) || !Number.isSafeInteger(index) || index < 0) {
         await fsp.rm(tempPath, { force: true }).catch(() => {});
         return res.status(400).json({ ok: false, error: 'The upload chunk is invalid.' });
@@ -684,7 +695,6 @@ export function createTracksRouter({ db, config }) {
   });
 
   router.post('/upload/complete', async (req, res) => {
-    const uploadId = String(req.body.uploadId ?? '');
     let finalPath = null;
 
     try {
@@ -694,6 +704,9 @@ export function createTracksRouter({ db, config }) {
           error: 'Your security token was missing or expired. Reload the page and try again.',
         });
       }
+
+      const body = req.body ?? {};
+      const uploadId = String(body.uploadId ?? '');
       if (!CHUNK_ID_RE.test(uploadId)) {
         return res.status(400).json({ ok: false, error: 'The upload ID is invalid.' });
       }
@@ -757,7 +770,7 @@ export function createTracksRouter({ db, config }) {
 
         const result = await persistUpload(
           { path: finalPath, originalname: manifest.filename, size: manifest.size },
-          req.body,
+          body,
           true,
         );
         finalPath = null;
@@ -832,26 +845,38 @@ export function createTracksRouter({ db, config }) {
       return next(notFound('None of those files are available.'));
     }
 
+    const headers = {
+      'Content-Type': 'application/zip',
+      'Content-Disposition': contentDisposition('crate-selection.zip'),
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    };
+
+    // HEAD must not read every selected file or count a download.
+    if (req.method === 'HEAD') {
+      return res.status(200).set(headers).end();
+    }
+
     const updatePlaceholders = selected.map(() => '?').join(', ');
     db.prepare(
       `UPDATE tracks SET download_count = download_count + 1 WHERE id IN (${updatePlaceholders})`,
     ).run(...selected.map((track) => track.id));
 
     const archive = new ZipArchive({ store: true });
-    res.status(200).set({
-      'Content-Type': 'application/zip',
-      'Content-Disposition': contentDisposition('crate-selection.zip'),
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
-    });
+    res.status(200).set(headers);
+
+    let archiveFailed = false;
+    const failArchive = (error) => {
+      if (archiveFailed) return;
+      archiveFailed = true;
+      if (!res.headersSent) next(error);
+      else if (!res.destroyed) res.destroy(error);
+    };
 
     archive.on('warning', (error) => {
       if (error.code !== 'ENOENT') console.warn('[crate] zip warning:', error);
     });
-    archive.on('error', (error) => {
-      if (!res.headersSent) next(error);
-      else res.destroy(error);
-    });
+    archive.on('error', failArchive);
     archive.pipe(res);
 
     const usedNames = new Set();
@@ -860,7 +885,7 @@ export function createTracksRouter({ db, config }) {
         name: uniqueArchiveName(track.original_name, usedNames),
       });
     }
-    archive.finalize();
+    Promise.resolve(archive.finalize()).catch(failArchive);
   });
 
   /* ---------------------------------------------------------------- */
@@ -899,10 +924,13 @@ export function createTracksRouter({ db, config }) {
       return next(notFound('That file is no longer on disk.'));
     }
 
-    db.prepare('UPDATE tracks SET download_count = download_count + 1 WHERE id = ?').run(id);
+    const mimeType = safeAudioMimeType(
+      mimeForExtension(extensionOf(track.stored_name)),
+      track.mime_type,
+    );
 
     res.set({
-      'Content-Type': track.mime_type,
+      'Content-Type': mimeType,
       'Content-Length': String(stat.size),
       'Content-Disposition': contentDisposition(track.original_name),
       'Content-Description': 'File Transfer',
@@ -910,6 +938,10 @@ export function createTracksRouter({ db, config }) {
       'X-Content-Type-Options': 'nosniff',
       'Accept-Ranges': 'none',
     });
+
+    if (req.method === 'HEAD') return res.end();
+
+    db.prepare('UPDATE tracks SET download_count = download_count + 1 WHERE id = ?').run(id);
 
     const stream = fs.createReadStream(filePath);
     stream.on('error', (error) => {
@@ -939,6 +971,10 @@ export function createTracksRouter({ db, config }) {
     }
 
     const total = stat.size;
+    const mimeType = safeAudioMimeType(
+      mimeForExtension(extensionOf(track.stored_name)),
+      track.mime_type,
+    );
     const range = parseByteRange(req.headers.range, total);
     if (range === false) {
       return res
@@ -955,9 +991,12 @@ export function createTracksRouter({ db, config }) {
     const end = range ? range.end : Math.max(0, total - 1);
     const status = range ? 206 : 200;
     const headers = {
-      'Content-Type': track.mime_type,
+      'Content-Type': mimeType,
       'Content-Length': String(total === 0 ? 0 : end - start + 1),
-      'Content-Disposition': contentDisposition(track.original_name, 'inline'),
+      'Content-Disposition': contentDisposition(
+        track.original_name,
+        mimeType === 'application/octet-stream' ? 'attachment' : 'inline',
+      ),
       'Accept-Ranges': 'bytes',
       'Cache-Control': 'public, max-age=3600',
       'X-Content-Type-Options': 'nosniff',
@@ -982,12 +1021,18 @@ export function createTracksRouter({ db, config }) {
     const track = db.prepare('SELECT cover_name FROM tracks WHERE id = ?').get(id);
     if (!track?.cover_name) return next(notFound('No cover art.'));
 
+    // Only serve known image extensions. A legacy cover named .html or .svg
+    // must never be rendered as an active document on this origin.
+    const coverType = coverMimeType(track.cover_name);
+    if (!coverType) return next(notFound('No cover art.'));
+
     return res.sendFile(
       track.cover_name,
       {
         root: config.coversDir,
         dotfiles: 'deny',
         headers: {
+          'Content-Type': coverType,
           'Cache-Control': 'public, max-age=31536000, immutable',
           'X-Content-Type-Options': 'nosniff',
         },

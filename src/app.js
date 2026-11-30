@@ -15,8 +15,11 @@ const NOTICES = {
   'already-here': { kind: 'info', text: 'That exact file was already in the crate.' },
 };
 
+const TEMP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const TEMP_CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
+
 function removeStaleTempFiles(root) {
-  const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+  const cutoff = Date.now() - TEMP_MAX_AGE_MS;
 
   function clean(dir) {
     let entries;
@@ -77,6 +80,15 @@ export function createApp(overrides = {}) {
   const config = loadConfig(overrides);
   prepareStorage(config);
   removeStaleTempFiles(config.tmpDir);
+
+  // Abandoned chunk uploads and completion markers otherwise accumulate for
+  // the lifetime of the process (and can exhaust disk or inodes).
+  const tempCleanupTimer = setInterval(
+    () => removeStaleTempFiles(config.tmpDir),
+    TEMP_CLEANUP_INTERVAL_MS,
+  );
+  tempCleanupTimer.unref();
+
   const db = openDatabase(config);
 
   // Existing tracks predate BPM extraction; read their tags in the background.
@@ -198,6 +210,7 @@ export function createApp(overrides = {}) {
     db,
     config,
     close() {
+      clearInterval(tempCleanupTimer);
       if (db.open) db.close();
     },
   };
