@@ -4,6 +4,7 @@ import fs from 'node:fs';
 export const CSRF_COOKIE = 'crate_csrf';
 
 const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/g;
+const CSRF_TOKEN_RE = /^[a-f0-9]{64}$/;
 
 export function cleanText(value, maxLength = 200) {
   return String(value ?? '')
@@ -14,7 +15,8 @@ export function cleanText(value, maxLength = 200) {
 }
 
 export function parseCookies(header = '') {
-  const cookies = {};
+  // No prototype: a cookie called "__proto__" must stay a normal key.
+  const cookies = Object.create(null);
   for (const part of String(header).split(';')) {
     const index = part.indexOf('=');
     if (index === -1) continue;
@@ -46,7 +48,7 @@ export function serializeCookie(name, value, options = {}) {
  */
 export function ensureCsrfCookie(req, res) {
   const existing = req.cookies?.[CSRF_COOKIE];
-  if (typeof existing === 'string' && /^[a-f0-9]{64}$/.test(existing)) return existing;
+  if (typeof existing === 'string' && CSRF_TOKEN_RE.test(existing)) return existing;
   const token = crypto.randomBytes(32).toString('hex');
   res.append(
     'Set-Cookie',
@@ -63,12 +65,25 @@ export function ensureCsrfCookie(req, res) {
 export function isValidCsrf(req) {
   const cookie = req.cookies?.[CSRF_COOKIE];
   const submitted = req.body?._csrf;
+
+  // Both values must be exactly 64 lowercase hex characters. Checking the
+  // submitted value too keeps Buffer.from() from producing a different byte
+  // length (for example a multi-byte character) and timingSafeEqual() from
+  // throwing instead of returning false.
+  if (
+    typeof cookie !== 'string' ||
+    typeof submitted !== 'string' ||
+    !CSRF_TOKEN_RE.test(cookie) ||
+    !CSRF_TOKEN_RE.test(submitted)
+  ) {
+    return false;
+  }
+
+  const cookieBytes = Buffer.from(cookie, 'hex');
+  const submittedBytes = Buffer.from(submitted, 'hex');
   return (
-    typeof cookie === 'string' &&
-    typeof submitted === 'string' &&
-    cookie.length === submitted.length &&
-    /^[a-f0-9]{64}$/.test(cookie) &&
-    crypto.timingSafeEqual(Buffer.from(cookie), Buffer.from(submitted))
+    cookieBytes.length === submittedBytes.length &&
+    crypto.timingSafeEqual(cookieBytes, submittedBytes)
   );
 }
 

@@ -23,5 +23,8 @@
   },
   "devDependencies": {
     "adm-zip": "^0.6.1"
+  },
+  "overrides": {
+    "readdir-glob": "^4.0.0"
   }
 }

@@ -26,12 +26,39 @@ const COVER_TYPES = {
   'image/webp': 'webp',
 };
 
+const COVER_MIME_TYPES = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+};
+
+const AUDIO_MIME_TYPES = new Set(Object.values(AUDIO_TYPES));
+
 export function extensionOf(filename) {
   return path.extname(String(filename ?? '')).slice(1).toLowerCase();
 }
 
 export function mimeForExtension(ext) {
   return AUDIO_TYPES[String(ext).toLowerCase()] ?? 'application/octet-stream';
+}
+
+/**
+ * Return the first candidate that is a known audio MIME type, otherwise
+ * application/octet-stream. Older databases may contain arbitrary MIME types;
+ * never serve those inline because a text/html or SVG response would execute
+ * on the app's own origin.
+ */
+export function safeAudioMimeType(...values) {
+  for (const value of values) {
+    const candidate = String(value ?? '').trim().toLowerCase();
+    if (AUDIO_MIME_TYPES.has(candidate)) return candidate;
+  }
+  return 'application/octet-stream';
+}
+
+export function coverMimeType(filename) {
+  return COVER_MIME_TYPES[extensionOf(filename)] ?? null;
 }
 
 /**
@@ -142,7 +169,9 @@ export function safeDownloadName(rawName, fallbackExt = 'audio') {
     const ext = path.extname(name).slice(0, 10);
     name = name.slice(0, 200 - ext.length) + ext;
   }
-  return name;
+  // Truncation can split a surrogate pair. A lone surrogate makes
+  // encodeURIComponent() throw when the download header is built.
+  return name.toWellFormed();
 }
 
 export function contentDisposition(filename, disposition = 'attachment') {
