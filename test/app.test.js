@@ -886,6 +886,7 @@ test('selected tracks download together as a zip archive', async () => {
   const library = await fetch(`${base}/`);
   const html = await library.text();
   assert.match(html, /data-bulk-bar/);
+  assert.match(html, /data-bulk-limit="200"/);
   assert.match(html, /data-bulk-download/);
   assert.match(html, /Shift-click to select/);
 });
@@ -907,6 +908,17 @@ test('bulk download rejects oversized selections instead of truncating them', as
   const tooMany = await fetch(`${base}/tracks/bulk-download?ids=${ids}`);
   assert.equal(tooMany.status, 400);
   assert.match(await tooMany.text(), /up to 200 files/);
+
+  const headTooMany = await fetch(`${base}/tracks/bulk-download?ids=${ids}`, {
+    method: 'HEAD',
+  });
+  assert.equal(headTooMany.status, 400);
+
+  // Exactly at the limit is still accepted.
+  const atLimit = Array.from({ length: 200 }, (_, index) => index + 1).join(',');
+  const accepted = await fetch(`${base}/tracks/bulk-download?ids=${atLimit}`);
+  assert.equal(accepted.status, 200);
+  await accepted.arrayBuffer();
 
   // Duplicates collapse before the limit applies, so repeating one ID is
   // still a valid single-file selection.

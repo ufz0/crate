@@ -224,7 +224,9 @@
     var bulkCount = document.querySelector('[data-bulk-count]');
     var bulkDownload = document.querySelector('[data-bulk-download]');
     var bulkClear = document.querySelector('[data-bulk-clear]');
+    var selectionHint = document.querySelector('[data-selection-hint]');
     var selectedTracks = new Set();
+    var bulkLimit = Number(bulkBar && bulkBar.getAttribute('data-bulk-limit')) || 0;
 
     function syncBulkBar() {
       var ids = Array.from(selectedTracks);
@@ -240,9 +242,21 @@
         bulkDownload.textContent =
           ids.length === 1 ? 'Download 1 file' : 'Download ' + ids.length + ' files';
       }
+      if (selectionHint) {
+        selectionHint.textContent =
+          bulkLimit > 0 && ids.length >= bulkLimit
+            ? 'Up to ' + bulkLimit + ' files can be downloaded at once.'
+            : 'Shift-click to select.';
+      }
     }
 
     function setTrackSelected(id, selected) {
+      if (selected && bulkLimit > 0 && selectedTracks.size >= bulkLimit) {
+        // Keep the link in step with the server limit instead of sending a
+        // selection that would come back as a 400 and drop the selection.
+        syncBulkBar();
+        return;
+      }
       if (selected) selectedTracks.add(id);
       else selectedTracks.delete(id);
       syncBulkBar();

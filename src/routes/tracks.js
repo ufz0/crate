@@ -214,6 +214,7 @@ export function createTracksRouter({ db, config }) {
       pageSize,
       pageSizeOptions,
       library,
+      bulkDownloadLimit: MAX_BULK_DOWNLOAD_TRACKS,
     });
   });
 

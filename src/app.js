@@ -61,9 +61,12 @@ async function backfillMissingBpm(db, config) {
   }
 
   for (const track of tracks) {
-    const filePath = path.join(config.uploadsDir, track.stored_name);
-    if (path.dirname(filePath) !== config.uploadsDir) continue;
     try {
+      const filePath = path.join(config.uploadsDir, track.stored_name);
+      if (path.dirname(filePath) !== config.uploadsDir) continue;
+      // Leave tracks whose file is gone untouched, so a restored file is still
+      // analyzed on a later start instead of being locked to "none".
+      if (!fs.existsSync(filePath)) continue;
       const metadata = await readAudioMetadata(filePath);
       const analyzedBpm = await analyzeBpm(filePath, metadata.duration);
       const bpm = analyzedBpm ?? metadata.bpm ?? null;
@@ -72,11 +75,9 @@ async function backfillMissingBpm(db, config) {
         'UPDATE tracks SET bpm = ?, bpm_source = ? WHERE id = ? AND bpm_source IS NULL',
       ).run(bpm, source, track.id);
     } catch (error) {
-      // Missing files are expected after manual cleanup; anything else is
-      // worth a log line instead of silently leaving the BPM empty.
-      if (error?.code !== 'ENOENT') {
-        console.warn(`[crate] BPM backfill failed for track ${track.id}:`, error);
-      }
+      // Tag and BPM helpers resolve instead of throwing for unreadable files,
+      // so a failure here is unexpected (usually the database) and worth a log.
+      console.warn(`[crate] BPM backfill failed for track ${track.id}:`, error);
     }
   }
 }

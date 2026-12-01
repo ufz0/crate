@@ -138,7 +138,7 @@ The tests cover anonymous upload, multi-file uploads, chunked uploads, per-file 
 | `GET /tracks/:id` | Track details, preview player and download button. |
 | `GET /tracks/:id/stream` | Inline audio preview with HTTP byte-range support. |
 | `GET /tracks/:id/download` | Original file as `Content-Disposition: attachment`. |
-| `GET /tracks/bulk-download?ids=1,2` | Selected tracks as a ZIP archive. |
+| `GET /tracks/bulk-download?ids=1,2` | Selected tracks as a ZIP archive (up to 200 per request). |
 | `GET /tracks/:id/cover` | Embedded cover art, if present. |
 | `GET /upload`, `POST /upload` | Add one or more audio files. No account needed. |
 | `POST /upload/init`, `/upload/chunk`, `/upload/complete` | Internal chunked-upload flow for large files. |
