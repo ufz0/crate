@@ -40,6 +40,10 @@ const SORT_LABELS = {
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50, 100, 150, 300, 500];
 
+// Bound the ZIP response and the IN (...) placeholders. Requests above it are
+// rejected instead of silently dropping part of the selection.
+const MAX_BULK_DOWNLOAD_TRACKS = 200;
+
 const CHUNK_ID_RE = /^[a-f0-9-]{36}$/;
 
 function parseId(raw) {
@@ -820,13 +824,23 @@ export function createTracksRouter({ db, config }) {
       .split(',')
       .filter((value) => /^\d{1,12}$/.test(value))
       .map((value) => Number(value));
-    const ids = [...new Set(requestedIds)].slice(0, 200);
+    const ids = [...new Set(requestedIds)];
 
     if (ids.length === 0) {
       return next(
         new HttpError(400, 'Select at least one track to download.', {
           title: 'Nothing selected',
         }),
+      );
+    }
+
+    if (ids.length > MAX_BULK_DOWNLOAD_TRACKS) {
+      return next(
+        new HttpError(
+          400,
+          `Select up to ${MAX_BULK_DOWNLOAD_TRACKS} files to download at once.`,
+          { title: 'Too many files' },
+        ),
       );
     }
 

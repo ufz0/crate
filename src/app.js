@@ -55,7 +55,8 @@ async function backfillMissingBpm(db, config) {
     tracks = db
       .prepare('SELECT id, stored_name FROM tracks WHERE bpm_source IS NULL')
       .all();
-  } catch {
+  } catch (error) {
+    console.warn('[crate] could not list tracks for BPM backfill:', error);
     return;
   }
 
@@ -70,8 +71,12 @@ async function backfillMissingBpm(db, config) {
       db.prepare(
         'UPDATE tracks SET bpm = ?, bpm_source = ? WHERE id = ? AND bpm_source IS NULL',
       ).run(bpm, source, track.id);
-    } catch {
-      // Missing or unreadable files simply keep their empty BPM.
+    } catch (error) {
+      // Missing files are expected after manual cleanup; anything else is
+      // worth a log line instead of silently leaving the BPM empty.
+      if (error?.code !== 'ENOENT') {
+        console.warn(`[crate] BPM backfill failed for track ${track.id}:`, error);
+      }
     }
   }
 }
@@ -92,7 +97,9 @@ export function createApp(overrides = {}) {
   const db = openDatabase(config);
 
   // Existing tracks predate BPM extraction; read their tags in the background.
-  backfillMissingBpm(db, config).catch(() => {});
+  backfillMissingBpm(db, config).catch((error) => {
+    console.warn('[crate] BPM backfill stopped:', error);
+  });
 
   const app = express();
   app.disable('x-powered-by');
@@ -100,9 +107,7 @@ export function createApp(overrides = {}) {
   app.set('views', path.join(config.projectRoot, 'views'));
 
   app.locals.secureCookies = config.secureCookies;
-  app.locals.appName = 'Crate';
   app.locals.assetVersion = Date.now().toString(36);
-  app.locals.maxUploadMb = Math.max(1, Math.round(config.maxUploadBytes / 1024 / 1024));
 
   app.use((req, res, next) => {
     res.set({

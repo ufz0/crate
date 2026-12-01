@@ -902,6 +902,21 @@ test('bulk download rejects empty or unknown selections', async () => {
   assert.equal(missing.status, 404);
 });
 
+test('bulk download rejects oversized selections instead of truncating them', async () => {
+  const ids = Array.from({ length: 201 }, (_, index) => index + 1).join(',');
+  const tooMany = await fetch(`${base}/tracks/bulk-download?ids=${ids}`);
+  assert.equal(tooMany.status, 400);
+  assert.match(await tooMany.text(), /up to 200 files/);
+
+  // Duplicates collapse before the limit applies, so repeating one ID is
+  // still a valid single-file selection.
+  const repeated = Array.from({ length: 250 }, () => tracks.taggedId).join(',');
+  const response = await fetch(`${base}/tracks/bulk-download?ids=${repeated}`);
+  assert.equal(response.status, 200);
+  const zip = new AdmZip(Buffer.from(await response.arrayBuffer()));
+  assert.equal(zip.getEntries().length, 1);
+});
+
 test('accepts a full 150-file batch one request at a time', async () => {
   const csrf = await visitor.csrfFrom('/upload');
 

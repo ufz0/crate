@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
 
 export const CSRF_COOKIE = 'crate_csrf';
 
@@ -85,16 +84,4 @@ export function isValidCsrf(req) {
     cookieBytes.length === submittedBytes.length &&
     crypto.timingSafeEqual(cookieBytes, submittedBytes)
   );
-}
-
-export function csrfCheck(req, _res, next) {
-  if (isValidCsrf(req)) return next();
-  if (req.file?.path) {
-    fs.rm(req.file.path, { force: true }, () => {});
-  }
-  const error = new Error('Your security token was missing or expired.');
-  error.status = 403;
-  error.title = 'Request expired';
-  error.hint = 'Go back, reload the page and try again.';
-  return next(error);
 }
