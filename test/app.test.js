@@ -669,6 +669,7 @@ test('library pagination works with the configured page size', async () => {
   const secondPage = await visitor.getPage('/?page=2');
   assert.match(secondPage.html, /Page 2 of 2/);
   assert.match(secondPage.html, /Previous/);
+  assert.match(secondPage.html, /data-bulk-limit="200"/);
   assert.doesNotMatch(secondPage.html, /Next<\/a>/);
 });
 
