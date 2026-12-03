@@ -1,5 +1,14 @@
 <%- include('partials/head', { title: 'Library', bodyClass: '' }) %>
 
+<%
+  const listParams = new URLSearchParams();
+  if (query) listParams.set('q', query);
+  if (sort !== 'newest') listParams.set('sort', sort);
+  listParams.set('per_page', String(pageSize));
+  if (requestedPage > 1) listParams.set('page', String(requestedPage));
+  const listQuery = listParams.toString();
+%>
+
 <section class="page-head">
   <div class="page-head-copy">
     <h1 class="page-title">The shared crate</h1>
@@ -84,16 +93,15 @@
   </div>
   <ul class="track-list">
     <% for (const track of tracks) { %>
-      <%- include('partials/track-row', { track }) %>
+      <%- include('partials/track-row', { track, listQuery }) %>
     <% } %>
   </ul>
 
   <% if (totalPages > 1) { %>
     <%
       const pageLink = (number) => {
-        const params = new URLSearchParams();
-        if (query) params.set('q', query);
-        if (sort !== 'newest') params.set('sort', sort);
+        const params = new URLSearchParams(listParams);
+        params.delete('page');
         params.set('per_page', String(pageSize));
         params.set('page', String(number));
         return '/?' + params.toString();

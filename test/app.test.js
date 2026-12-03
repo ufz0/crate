@@ -711,6 +711,66 @@ test('the library offers a page size selector', async () => {
   assert.match(nextPage.html, /Page 2 of 2/);
 });
 
+test('track links carry the current library query back to the same page', async () => {
+  const listState = 'q=The+Testers&sort=title&per_page=20&page=2';
+  const escapedState = 'q=The+Testers&amp;sort=title&amp;per_page=20&amp;page=2';
+  const library = await visitor.getPage(`/?${listState}`);
+  assert.equal(library.response.status, 200);
+
+  const detailHref = `/tracks/${tracks.taggedId}?${escapedState}`;
+  assert.ok(
+    library.html.includes(`class="track-cover-link" href="${detailHref}"`),
+    'the cover link should carry the library query',
+  );
+  assert.ok(
+    library.html.includes(`class="track-title" href="${detailHref}"`),
+    'the title link should carry the library query',
+  );
+
+  const detail = await visitor.getPage(`/tracks/${tracks.taggedId}?${listState}`);
+  assert.equal(detail.response.status, 200);
+  assert.ok(
+    detail.html.includes(`<a class="back-link" href="/?${escapedState}">`),
+    'the back link should return to the same library URL',
+  );
+
+  const secondPage = await visitor.getPage('/?per_page=2&page=2');
+  assert.ok(
+    secondPage.html.includes('href="/?per_page=2&amp;page=1"'),
+    'pagination links should keep their existing query format',
+  );
+  const secondPageDetail = secondPage.html.match(/class="track-title" href="([^"]+)"/);
+  assert.ok(secondPageDetail, 'the second page should have a track link');
+  const secondPageTrack = await visitor.getPage(secondPageDetail[1].replaceAll('&amp;', '&'));
+  assert.ok(
+    secondPageTrack.html.includes('<a class="back-link" href="/?per_page=2&amp;page=2">'),
+    'a default page-size link should still return to page two',
+  );
+});
+
+test('track pages ignore invalid library parameters', async () => {
+  const invalid = await visitor.getPage(
+    `/tracks/${tracks.taggedId}?sort=evil&per_page=999&page=-1`,
+  );
+  assert.equal(invalid.response.status, 200);
+  assert.ok(
+    invalid.html.includes('<a class="back-link" href="/">'),
+    'invalid list parameters should fall back to the library root',
+  );
+  assert.doesNotMatch(
+    invalid.html,
+    /class="back-link"[^>]*(?:sort=evil|per_page=999|page=-1)/,
+  );
+
+  const mixed = await visitor.getPage(
+    `/tracks/${tracks.taggedId}?q=The+Testers&sort=evil&per_page=999&page=-1`,
+  );
+  assert.ok(
+    mixed.html.includes('<a class="back-link" href="/?q=The+Testers">'),
+    'only valid list parameters should be kept',
+  );
+});
+
 test('JSON uploads return a per-file result for the progress UI', async () => {
   const jsonWav = makeWav({
     title: 'JSON Upload',

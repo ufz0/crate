@@ -1,10 +1,13 @@
+<%
+  const trackHref = listQuery ? `/tracks/${track.id}?${listQuery}` : `/tracks/${track.id}`;
+%>
 <li class="track-row" data-track-row data-track-id="<%= track.id %>">
   <div class="track-main">
-    <a class="track-cover-link" href="/tracks/<%= track.id %>" tabindex="-1" aria-hidden="true">
+    <a class="track-cover-link" href="<%= trackHref %>" tabindex="-1" aria-hidden="true">
       <%- include('cover', { track, size: 'sm' }) %>
     </a>
     <div class="track-text">
-      <a class="track-title" href="/tracks/<%= track.id %>"><%= track.title %></a>
+      <a class="track-title" href="<%= trackHref %>"><%= track.title %></a>
       <span class="track-artist"><%= track.artist %></span>
     </div>
   </div>
