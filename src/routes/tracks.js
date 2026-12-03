@@ -57,6 +57,39 @@ function parsePage(raw) {
   return Math.max(1, Number(raw));
 }
 
+function pageSizeOptionsFor(config) {
+  return [...new Set([config.pageSize, ...PAGE_SIZE_OPTIONS])].sort((a, b) => a - b);
+}
+
+/**
+ * Rebuild the list URL a track page was opened from. Only known values are
+ * copied, so no raw query string is ever reflected. Invalid values and the
+ * default sort/page are dropped; a track page without list params points
+ * back to the library root.
+ */
+function listBackHref(query, config) {
+  const params = new URLSearchParams();
+
+  const searchQuery = cleanText(query.q, 100);
+  if (searchQuery) params.set('q', searchQuery);
+
+  const sort = query.sort;
+  if (Object.hasOwn(SORT_OPTIONS, sort) && sort !== 'newest') {
+    params.set('sort', sort);
+  }
+
+  const perPage = Number(query.per_page);
+  if (pageSizeOptionsFor(config).includes(perPage)) {
+    params.set('per_page', String(perPage));
+  }
+
+  const page = parsePage(query.page);
+  if (page > 1) params.set('page', String(page));
+
+  const search = params.toString();
+  return search ? `/?${search}` : '/';
+}
+
 /**
  * Parse a single-range "bytes=" header. Returns null when no range was
  * requested, false when the range is malformed or unsatisfiable, or
@@ -158,9 +191,8 @@ export function createTracksRouter({ db, config }) {
     const query = cleanText(req.query.q, 100);
     const sort = Object.hasOwn(SORT_OPTIONS, req.query.sort) ? req.query.sort : 'newest';
     let page = parsePage(req.query.page);
-    const pageSizeOptions = [...new Set([config.pageSize, ...PAGE_SIZE_OPTIONS])].sort(
-      (a, b) => a - b,
-    );
+    const requestedPage = page;
+    const pageSizeOptions = pageSizeOptionsFor(config);
     const requestedPageSize = Number(req.query.per_page);
     const pageSize = pageSizeOptions.includes(requestedPageSize)
       ? requestedPageSize
@@ -209,6 +241,7 @@ export function createTracksRouter({ db, config }) {
       sort,
       sortOptions: SORT_LABELS,
       page,
+      requestedPage,
       totalPages,
       total,
       pageSize,
@@ -916,6 +949,7 @@ export function createTracksRouter({ db, config }) {
     return res.render('track', {
       title: track.title,
       track,
+      backHref: listBackHref(req.query, config),
       uploaderName: track.uploader_name || 'Anonymous',
       uploadedAtUnix: Number.isFinite(uploadedAtUnix) ? uploadedAtUnix : null,
     });

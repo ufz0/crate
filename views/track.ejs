@@ -1,6 +1,6 @@
 <%- include('partials/head', { title: track.title, bodyClass: 'has-player' }) %>
 
-<a class="back-link" href="/">
+<a class="back-link" href="<%= backHref %>">
   <%- include('partials/icons', { name: 'back' }) %>
   Back to library
 </a>
