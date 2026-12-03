@@ -15,9 +15,9 @@
   </div>
   <div class="track-downloads"><%= formatNumber(track.download_count) %></div>
   <div class="track-action">
-    <a class="button button--secondary button--sm" href="/tracks/<%= track.id %>/download" aria-label="Download <%= track.title %>">
+    <a class="button button--secondary button--sm" href="/tracks/<%= track.id %>/download" data-download aria-label="Download <%= track.title %>">
       <%- include('icons', { name: 'download' }) %>
-      <span class="download-label">Download</span>
+      <span class="download-label" data-download-label>Download</span>
     </a>
   </div>
 </li>

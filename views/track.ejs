@@ -18,9 +18,9 @@
     <p class="detail-artist"><%= track.artist %></p>
 
     <div class="detail-actions">
-      <a class="button button--primary button--lg" href="/tracks/<%= track.id %>/download">
+      <a class="button button--primary button--lg" href="/tracks/<%= track.id %>/download" data-download>
         <%- include('partials/icons', { name: 'download' }) %>
-        Download file
+        <span data-download-label>Download file</span>
         <span class="button-note"><%= formatBytes(track.size_bytes) %></span>
       </a>
     </div>
