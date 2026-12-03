@@ -41,10 +41,14 @@ test('set ZIP names keep a sanitized folder and BPM-ordered file names', () => {
 
   assert.equal(
     setTrackFileName(1, 92, 'AC/DC', "Don't / Stop?", 'one?.wav'),
-    "01 - 092 BPM - AC DC - Don't Stop.wav",
+    "01-092BPM-ACDC-Don'tStop.wav",
   );
   assert.equal(
     setTrackFileName(12, null, 'Unknown?', 'Mystery', 'track.flac'),
-    '12 - --- BPM - Unknown - Mystery.flac',
+    '12----BPM-Unknown-Mystery.flac',
+  );
+  assert.doesNotMatch(
+    setTrackFileName(1, 92, 'AC/DC', "Don't / Stop?", 'one?.wav'),
+    /\s/,
   );
 });

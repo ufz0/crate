@@ -11,7 +11,7 @@ Crate is a small, self-hosted music library built for **downloading**, with a li
 - Matches that are not duplicates can be hidden from `/similar` with a confirmation step. Hiding only suppresses the pair; downloads and files are untouched.
 - Multi-file uploads with a live progress row for each file, up to 150 files and 1 GB per file by default.
 - Files larger than `UPLOAD_CHUNK_MB` (40 MB by default) are uploaded in chunks, keeping requests below Cloudflare/proxy body limits.
-- Build DJ sets from library tracks. Sets persist, can be renamed or deleted, and are always shown by BPM with stable add-order ties. Set downloads are streamed as uncompressed ZIPs with numbered, sanitized `01 - 092 BPM - Artist - Title.ext` files.
+- Build DJ sets from library tracks. Sets persist, can be renamed or deleted, and are always shown by BPM with stable add-order ties. Set downloads are streamed as uncompressed ZIPs with numbered, sanitized, space-free `01-092BPM-Artist-Title.ext` files.
 - Shift-click selection to download selected tracks together as a ZIP, or download the whole library from the top of the page.
 - Public uploads for MP3, FLAC, WAV, OGG, Opus, M4A, AAC, AIFF and WMA files.
 - Reads title, artist, album, genre, year, duration and embedded cover art from tags.
