@@ -51,8 +51,9 @@ export function bpmForFileName(bpm) {
 }
 
 /**
- * `01 - 092 BPM - Artist - Title.mp3`
- * The index is based on the already BPM-sorted set order.
+ * `01-092BPM-Artist-Title.mp3`
+ * The index is based on the already BPM-sorted set order. Whitespace is
+ * removed from the final file name so DJ software sees compact, portable names.
  */
 export function setTrackFileName(index, bpm, artist, title, ...extensionHints) {
   const prefix = String(index).padStart(2, '0');
@@ -62,5 +63,5 @@ export function setTrackFileName(index, bpm, artist, title, ...extensionHints) {
   const base = `${prefix} - ${bpmForFileName(bpm)} BPM - ${artistPart} - ${titlePart}`;
   const maxBase = MAX_FILE_BASE_LENGTH - extension.length - 1;
   const trimmed = base.length > maxBase ? base.slice(0, maxBase).trimEnd() : base;
-  return `${trimmed}.${extension}`.toWellFormed();
+  return `${trimmed}.${extension}`.replace(/\s+/g, '').toWellFormed();
 }

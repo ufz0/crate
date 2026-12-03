@@ -1796,12 +1796,15 @@ test('set downloads stream a sanitized BPM-ordered zip without changing original
   assert.deepEqual(
     entries.map((entry) => entry.entryName),
     [
-      "Road Trip/01 - 092 BPM - AC DC - Don't Stop.wav",
-      'Road Trip/02 - 120 BPM - A B - C D.wav',
-      'Road Trip/03 - 120 BPM - A B - Tie C.wav',
-      'Road Trip/04 - --- BPM - Unknown - Mystery.wav',
+      "Road Trip/01-092BPM-ACDC-Don'tStop.wav",
+      'Road Trip/02-120BPM-AB-CD.wav',
+      'Road Trip/03-120BPM-AB-TieC.wav',
+      'Road Trip/04----BPM-Unknown-Mystery.wav',
     ],
   );
+  for (const entry of entries) {
+    assert.doesNotMatch(entry.entryName.split('/').pop(), /\s/);
+  }
   assert.ok(entries[0].getData().equals(first.buffer));
   assert.ok(entries[1].getData().equals(middle.buffer));
   assert.ok(entries[2].getData().equals(tie.buffer));
