@@ -14,6 +14,9 @@ const NOTICES = {
   uploaded: { kind: 'success', text: 'The file is in the crate.' },
   'uploaded-many': { kind: 'success', text: 'The files are in the crate.' },
   'already-here': { kind: 'info', text: 'That exact file was already in the crate.' },
+  merged: { kind: 'success', text: 'The tracks were merged.' },
+  'merged-all': { kind: 'success', text: 'Exact duplicate tracks were merged.' },
+  'no-exact-matches': { kind: 'info', text: 'There are no 100% matches to merge.' },
 };
 
 const TEMP_MAX_AGE_MS = 24 * 60 * 60 * 1000;

@@ -252,6 +252,99 @@
   });
 
   /* ---------------------------------------------------------------- */
+  /* Similar-track merge confirmation                                  */
+  /* ---------------------------------------------------------------- */
+
+  var mergeDialog = document.querySelector('[data-merge-dialog]');
+  if (mergeDialog && typeof mergeDialog.showModal === 'function') {
+    var mergeDialogTitle = mergeDialog.querySelector('[data-merge-dialog-title]');
+    var mergeDialogText = mergeDialog.querySelector('[data-merge-dialog-text]');
+    var mergeDialogNote = mergeDialog.querySelector('[data-merge-dialog-note]');
+    var mergeConfirm = mergeDialog.querySelector('[data-merge-confirm]');
+    var pendingMergeForm = null;
+
+    function openMergeDialog(form, title, text, note, enabled) {
+      pendingMergeForm = form;
+      mergeDialogTitle.textContent = title;
+      mergeDialogText.textContent = text;
+      mergeDialogNote.textContent = note || '';
+      mergeDialogNote.hidden = !note;
+      mergeConfirm.disabled = !enabled;
+      mergeDialog.showModal();
+    }
+
+    mergeDialog.addEventListener('close', function () {
+      pendingMergeForm = null;
+    });
+
+    mergeConfirm.addEventListener('click', function () {
+      if (!pendingMergeForm) return;
+      var form = pendingMergeForm;
+      var confirmation = form.querySelector('[name="confirm"]');
+      if (confirmation) confirmation.value = 'yes';
+      pendingMergeForm = null;
+      mergeDialog.close();
+      form.submit();
+    });
+
+    Array.prototype.forEach.call(
+      document.querySelectorAll('[data-merge-pair]'),
+      function (button) {
+        button.addEventListener('click', function (event) {
+          event.preventDefault();
+          var keepTitle = button.getAttribute('data-keep-title');
+          var removeTitle = button.getAttribute('data-remove-title');
+          var score = button.getAttribute('data-score');
+          openMergeDialog(
+            button.form,
+            'Merge these tracks?',
+            '"' +
+              removeTitle +
+              '" will be removed. Its downloads and metadata are added to "' +
+              keepTitle +
+              '".',
+            score + '% similar. The older track is kept.',
+            true,
+          );
+        });
+      },
+    );
+
+    var mergeAllButton = document.querySelector('[data-merge-all]');
+    if (mergeAllButton) {
+      mergeAllButton.addEventListener('click', function (event) {
+        event.preventDefault();
+        var pairs = Number(mergeAllButton.getAttribute('data-exact-pairs')) || 0;
+        var removals = Number(mergeAllButton.getAttribute('data-exact-removals')) || 0;
+        var text;
+        if (removals > 0) {
+          text =
+            'Only pairs with a 100% match are merged. ' +
+            pairs +
+            (pairs === 1 ? ' pair qualifies; ' : ' pairs qualify; ') +
+            removals +
+            (removals === 1
+              ? ' duplicate track will be removed.'
+              : ' duplicate tracks will be removed.');
+        } else {
+          text =
+            'Only pairs with a 100% match are merged. ' +
+            'There are currently no 100% matches.';
+        }
+        openMergeDialog(
+          mergeAllButton.form,
+          'Merge all exact matches?',
+          text,
+          removals > 0
+            ? 'The oldest track in each group is kept. Pairs below 100% stay untouched.'
+            : 'Nothing will be removed.',
+          removals > 0,
+        );
+      });
+    }
+  }
+
+  /* ---------------------------------------------------------------- */
   /* Multi-select and batched download                                 */
   /* ---------------------------------------------------------------- */
 

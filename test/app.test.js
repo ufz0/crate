@@ -306,6 +306,14 @@ class Client {
       body: new URLSearchParams(fields).toString(),
     });
   }
+
+  async postForm(pathname, fields) {
+    return this.request(pathname, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams(fields).toString(),
+    });
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -988,7 +996,9 @@ test('similar recordings are paired across encodings and unrelated tones stay ap
       .get(trackA, trackB);
     assert.ok(pair, 'the two encodings should form a similar pair');
     assert.ok(pair.score >= 0.85, `expected a strong match, got ${pair.score}`);
-    assert.ok(pair.score <= 1);
+    assert.ok(pair.score < 0.999, `expected a non-exact transcode match, got ${pair.score}`);
+    tracks.patternWavId = wavId;
+    tracks.patternMp3Id = mp3Id;
 
     const library = await visitor.getPage('/');
     assert.match(library.html, /class="similar-banner"/);
@@ -1047,6 +1057,189 @@ test('similar recordings are paired across encodings and unrelated tones stay ap
   } finally {
     fs.rmSync(fixtureDir, { recursive: true, force: true });
   }
+});
+
+test('merge all only merges 100% matches and reports the plan', async () => {
+  const csrf = await visitor.csrfFrom('/upload');
+  const exactIds = [];
+
+  for (const suffix of ['A', 'B', 'C']) {
+    const wav = makeWav({
+      title: `Exact ${suffix}`,
+      artist: 'Exact Merge',
+      frequency: 523,
+      seconds: 3,
+    });
+    const upload = await visitor.postMultipart(
+      '/upload',
+      {
+        _csrf: csrf,
+        uploader_name: 'Exact Merge',
+        title: `Exact ${suffix}`,
+      },
+      { buffer: wav, name: `exact-${suffix.toLowerCase()}.wav` },
+    );
+    assert.equal(upload.status, 302);
+    exactIds.push(Number(upload.headers.get('location').match(/^\/tracks\/(\d+)/)[1]));
+  }
+  exactIds.sort((a, b) => a - b);
+
+  const exactPlaceholders = exactIds.map(() => '?').join(', ');
+  const exactPairs = bundle.db
+    .prepare(
+      `SELECT track_a, track_b, score
+         FROM track_similarities
+        WHERE track_a IN (${exactPlaceholders})
+          AND track_b IN (${exactPlaceholders})`,
+    )
+    .all(...exactIds, ...exactIds);
+  assert.equal(exactPairs.length, 3);
+  assert.ok(exactPairs.every((pair) => pair.score >= 0.999));
+
+  const patternA = Math.min(tracks.patternWavId, tracks.patternMp3Id);
+  const patternB = Math.max(tracks.patternWavId, tracks.patternMp3Id);
+  const patternBefore = bundle.db
+    .prepare('SELECT score FROM track_similarities WHERE track_a = ? AND track_b = ?')
+    .get(patternA, patternB);
+  assert.ok(patternBefore && patternBefore.score < 0.999);
+
+  for (const id of exactIds) {
+    const download = await fetch(`${base}/tracks/${id}/download`);
+    assert.equal(download.status, 200);
+    await download.arrayBuffer();
+  }
+
+  const before = bundle.db
+    .prepare(
+      `SELECT id, stored_name FROM tracks
+        WHERE id IN (${exactPlaceholders}) ORDER BY id ASC`,
+    )
+    .all(...exactIds);
+
+  const similar = await visitor.getPage('/similar');
+  assert.match(similar.html, /data-merge-all/);
+  assert.match(similar.html, /data-exact-pairs="3"/);
+  assert.match(similar.html, /data-exact-removals="2"/);
+  assert.match(similar.html, /data-merge-pair/);
+  assert.match(similar.html, /data-merge-dialog/);
+  assert.match(similar.html, />\s*Merge all\s*</);
+
+  const pageCsrf = extractCsrf(similar.html);
+  const unconfirmed = await visitor.postForm('/similar/merge-all', {
+    _csrf: pageCsrf,
+  });
+  assert.equal(unconfirmed.status, 400);
+  assert.match(await unconfirmed.text(), /Confirm the merge/);
+
+  const badCsrf = await visitor.postForm('/similar/merge-all', {
+    _csrf: '0'.repeat(64),
+    confirm: 'yes',
+  });
+  assert.equal(badCsrf.status, 403);
+
+  const merged = await visitor.postForm('/similar/merge-all', {
+    _csrf: pageCsrf,
+    confirm: 'yes',
+  });
+  assert.equal(merged.status, 302);
+  assert.equal(merged.headers.get('location'), '/similar?notice=merged-all');
+
+  const remaining = bundle.db
+    .prepare(
+      `SELECT id, download_count FROM tracks
+        WHERE id IN (${exactPlaceholders}) ORDER BY id ASC`,
+    )
+    .all(...exactIds);
+  assert.equal(remaining.length, 1);
+  assert.equal(remaining[0].id, exactIds[0]);
+  assert.equal(remaining[0].download_count, 3);
+
+  for (const row of before.slice(1)) {
+    assert.equal(
+      fs.existsSync(path.join(tempDir, 'uploads', row.stored_name)),
+      false,
+      'the duplicate audio file should be removed',
+    );
+  }
+  assert.ok(fs.existsSync(path.join(tempDir, 'uploads', before[0].stored_name)));
+
+  const patternAfter = bundle.db
+    .prepare('SELECT score FROM track_similarities WHERE track_a = ? AND track_b = ?')
+    .get(patternA, patternB);
+  assert.ok(patternAfter, 'a non-exact pair must not be merged by merge all');
+
+  const afterPage = await visitor.getPage('/similar?notice=merged-all');
+  assert.match(afterPage.html, /Exact duplicate tracks were merged/);
+  assert.doesNotMatch(afterPage.html, /Exact B/);
+  assert.doesNotMatch(afterPage.html, /Exact C/);
+});
+
+test('merging a pair keeps the older track and absorbs the duplicate', async () => {
+  const keepId = Math.min(tracks.patternWavId, tracks.patternMp3Id);
+  const removeId = Math.max(tracks.patternWavId, tracks.patternMp3Id);
+  const keepBefore = bundle.db.prepare('SELECT * FROM tracks WHERE id = ?').get(keepId);
+  const removeBefore = bundle.db.prepare('SELECT * FROM tracks WHERE id = ?').get(removeId);
+  assert.ok(keepBefore);
+  assert.ok(removeBefore);
+
+  for (const id of [keepId, removeId]) {
+    const download = await fetch(`${base}/tracks/${id}/download`);
+    assert.equal(download.status, 200);
+    await download.arrayBuffer();
+  }
+
+  const keepDownloads = bundle.db
+    .prepare('SELECT download_count FROM tracks WHERE id = ?')
+    .get(keepId).download_count;
+  const removeDownloads = bundle.db
+    .prepare('SELECT download_count FROM tracks WHERE id = ?')
+    .get(removeId).download_count;
+
+  bundle.db
+    .prepare('UPDATE tracks SET album = ? WHERE id = ?')
+    .run('Transcode Album', removeId);
+
+  const similar = await visitor.getPage('/similar');
+  const csrf = extractCsrf(similar.html);
+  assert.match(similar.html, /data-merge-pair/);
+
+  const unconfirmed = await visitor.postForm('/similar/merge', {
+    _csrf: csrf,
+    track_a: keepId,
+    track_b: removeId,
+  });
+  assert.equal(unconfirmed.status, 400);
+
+  const merged = await visitor.postForm('/similar/merge', {
+    _csrf: csrf,
+    confirm: 'yes',
+    track_a: keepId,
+    track_b: removeId,
+  });
+  assert.equal(merged.status, 302);
+  assert.equal(merged.headers.get('location'), '/similar?notice=merged');
+
+  const keepAfter = bundle.db.prepare('SELECT * FROM tracks WHERE id = ?').get(keepId);
+  assert.ok(keepAfter);
+  assert.equal(keepAfter.album, 'Transcode Album');
+  assert.equal(keepAfter.download_count, keepDownloads + removeDownloads);
+  assert.equal(bundle.db.prepare('SELECT id FROM tracks WHERE id = ?').get(removeId), undefined);
+
+  assert.equal(
+    fs.existsSync(path.join(tempDir, 'uploads', removeBefore.stored_name)),
+    false,
+    'the duplicate audio file should be removed',
+  );
+  assert.ok(fs.existsSync(path.join(tempDir, 'uploads', keepBefore.stored_name)));
+
+  const pairAfter = bundle.db
+    .prepare('SELECT score FROM track_similarities WHERE track_a = ? AND track_b = ?')
+    .get(keepId, removeId);
+  assert.equal(pairAfter, undefined);
+
+  const afterPage = await visitor.getPage('/similar?notice=merged');
+  assert.match(afterPage.html, /The tracks were merged/);
+  assert.doesNotMatch(afterPage.html, /Pattern Transcode/);
 });
 
 test('beat analysis derives BPM from the audio instead of tags', async () => {
