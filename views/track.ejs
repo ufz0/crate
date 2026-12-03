@@ -1,6 +1,6 @@
 <%- include('partials/head', { title: track.title, bodyClass: 'has-player' }) %>
 
-<a class="back-link" href="/">
+<a class="back-link" href="<%= backHref %>">
   <%- include('partials/icons', { name: 'back' }) %>
   Back to library
 </a>
@@ -18,9 +18,10 @@
     <p class="detail-artist"><%= track.artist %></p>
 
     <div class="detail-actions">
-      <a class="button button--primary button--lg" href="/tracks/<%= track.id %>/download">
-        <%- include('partials/icons', { name: 'download' }) %>
-        Download file
+      <a class="button button--primary button--lg" href="/tracks/<%= track.id %>/download" data-download>
+        <span data-download-icon><%- include('partials/icons', { name: 'download' }) %></span>
+        <span data-download-check hidden><%- include('partials/icons', { name: 'check' }) %></span>
+        <span data-download-label>Download file</span>
         <span class="button-note"><%= formatBytes(track.size_bytes) %></span>
       </a>
     </div>

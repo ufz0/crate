@@ -26,12 +26,14 @@
 
 - Entrypoint: `src/server.js` -> `createApp()` in `src/app.js`.
 - All routes live in `src/routes/tracks.js`; UI is EJS under `views/`; browser JS/CSS is under `public/`.
-- SQLite via better-sqlite3 in WAL mode. Schema and inline migrations are in `src/db.js`; current `user_version` is 4. Schema changes require updating `CURRENT_VERSION`, `TRACK_COLUMNS`, migration copy lists, and the migration tests — there is no migration CLI.
-- Upload pipeline: multer temp file → magic-byte check → music-metadata tags → SHA-256 duplicate check → ffmpeg-decoded sample + music-tempo BPM analysis → move into `DATA_DIR/uploads`.
+- SQLite via better-sqlite3 in WAL mode. Schema and inline migrations are in `src/db.js`; current `user_version` is 5. Schema changes require updating `CURRENT_VERSION`, `TRACK_COLUMNS`, migration copy lists, and the migration tests — there is no migration CLI.
+- Upload pipeline: multer temp file → magic-byte check → music-metadata tags → SHA-256 duplicate check → ffmpeg-decoded sample + music-tempo BPM analysis + audio fingerprint → move into `DATA_DIR/uploads`.
+- `src/fingerprint.js` stores a 96-point waveform and a compact spectral fingerprint; `src/similarity.js` compares fingerprints and maintains `track_similarities` (pairs at or above 0.85). Uploads update pairs incrementally. On startup, only tracks with `NULL` `fingerprint_source` are analyzed, and a full pair recompute runs only after such a backfill.
+- `fingerprint_source` records `analyzed` or `none`. Files under ~0.8 seconds or undecodable files get no fingerprint. `/similar` shows the pairs; a banner at the top of every other page links to it.
 - Files above `UPLOAD_CHUNK_MB` use `/upload/init` → `/upload/chunk` → `/upload/complete`. Chunks write under `tmp/chunks/<uuid>/`; completion markers under `tmp/completed/` make retries idempotent. Do not bypass the manifest size/chunk-size validation.
 - `bpm_source` records `analyzed`, `tag`, or `none`. On startup, tracks with `NULL` source are analyzed in the background. Analysis uses the first 90 seconds; files under 10 seconds or undecodable fall back to embedded BPM tags. `FFMPEG_PATH` overrides the ffmpeg binary.
 - Storage layout: `DATA_DIR/{crate.db, uploads/, covers/, tmp/}`. The Docker volume is `crate_crate-data`.
-- `/tracks/:id/stream` supports HTTP byte ranges (206). `/tracks/:id/download` is an attachment and disables ranges. `/tracks/bulk-download` streams a ZIP; keep it registered before `/tracks/:id` so the dynamic route does not swallow it.
+- `/tracks/:id/stream` supports HTTP byte ranges (206). `/tracks/:id/download` is an attachment and disables ranges. `/tracks/bulk-download` and `/tracks/download-all` stream ZIPs; keep both registered before `/tracks/:id` so the dynamic route does not swallow them. The bulk route is capped at 200 IDs; download-all streams every available file.
 - The player is a custom fixed bar on track pages; do not restore native `<audio controls>`.
 - Track times are sent as Unix seconds and formatted in the browser's locale/timezone. Do not server-format the displayed upload time.
 

@@ -19,6 +19,8 @@ import {
   SUPPORTED_EXTENSIONS,
 } from '../audio.js';
 import { analyzeBpm } from '../bpm.js';
+import { analyzeFingerprint } from '../fingerprint.js';
+import { updateSimilaritiesForTrack } from '../similarity.js';
 import { HttpError, notFound } from '../errors.js';
 import { cleanText, isValidCsrf } from '../security.js';
 
@@ -40,6 +42,10 @@ const SORT_LABELS = {
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50, 100, 150, 300, 500];
 
+// Bound the ZIP response and the IN (...) placeholders. Requests above it are
+// rejected instead of silently dropping part of the selection.
+const MAX_BULK_DOWNLOAD_TRACKS = 200;
+
 const CHUNK_ID_RE = /^[a-f0-9-]{36}$/;
 
 function parseId(raw) {
@@ -51,6 +57,39 @@ function parseId(raw) {
 function parsePage(raw) {
   if (!/^\d{1,6}$/.test(String(raw ?? ''))) return 1;
   return Math.max(1, Number(raw));
+}
+
+function pageSizeOptionsFor(config) {
+  return [...new Set([config.pageSize, ...PAGE_SIZE_OPTIONS])].sort((a, b) => a - b);
+}
+
+/**
+ * Rebuild the list URL a track page was opened from. Only known values are
+ * copied, so no raw query string is ever reflected. Invalid values and the
+ * default sort/page are dropped; a track page without list params points
+ * back to the library root.
+ */
+function listBackHref(query, config) {
+  const params = new URLSearchParams();
+
+  const searchQuery = cleanText(query.q, 100);
+  if (searchQuery) params.set('q', searchQuery);
+
+  const sort = query.sort;
+  if (Object.hasOwn(SORT_OPTIONS, sort) && sort !== 'newest') {
+    params.set('sort', sort);
+  }
+
+  const perPage = Number(query.per_page);
+  if (pageSizeOptionsFor(config).includes(perPage)) {
+    params.set('per_page', String(perPage));
+  }
+
+  const page = parsePage(query.page);
+  if (page > 1) params.set('page', String(page));
+
+  const search = params.toString();
+  return search ? `/?${search}` : '/';
 }
 
 /**
@@ -154,9 +193,8 @@ export function createTracksRouter({ db, config }) {
     const query = cleanText(req.query.q, 100);
     const sort = Object.hasOwn(SORT_OPTIONS, req.query.sort) ? req.query.sort : 'newest';
     let page = parsePage(req.query.page);
-    const pageSizeOptions = [...new Set([config.pageSize, ...PAGE_SIZE_OPTIONS])].sort(
-      (a, b) => a - b,
-    );
+    const requestedPage = page;
+    const pageSizeOptions = pageSizeOptionsFor(config);
     const requestedPageSize = Number(req.query.per_page);
     const pageSize = pageSizeOptions.includes(requestedPageSize)
       ? requestedPageSize
@@ -205,11 +243,54 @@ export function createTracksRouter({ db, config }) {
       sort,
       sortOptions: SORT_LABELS,
       page,
+      requestedPage,
       totalPages,
       total,
       pageSize,
       pageSizeOptions,
       library,
+      bulkDownloadLimit: MAX_BULK_DOWNLOAD_TRACKS,
+    });
+  });
+
+  /* ---------------------------------------------------------------- */
+  /* Similar tracks                                                   */
+  /* ---------------------------------------------------------------- */
+
+  router.get('/similar', (_req, res) => {
+    const rows = db
+      .prepare(
+        `SELECT s.score,
+                a.id AS a_id, a.title AS a_title, a.artist AS a_artist,
+                a.cover_name AS a_cover, a.waveform AS a_waveform,
+                b.id AS b_id, b.title AS b_title, b.artist AS b_artist,
+                b.cover_name AS b_cover, b.waveform AS b_waveform
+           FROM track_similarities s
+           JOIN tracks a ON a.id = s.track_a
+           JOIN tracks b ON b.id = s.track_b
+          ORDER BY s.score DESC, a.id ASC, b.id ASC`,
+      )
+      .all();
+
+    res.render('similar', {
+      title: 'Similar',
+      pairs: rows.map((row) => ({
+        score: row.score,
+        a: {
+          id: row.a_id,
+          title: row.a_title,
+          artist: row.a_artist,
+          cover_name: row.a_cover,
+          waveform: row.a_waveform,
+        },
+        b: {
+          id: row.b_id,
+          title: row.b_title,
+          artist: row.b_artist,
+          cover_name: row.b_cover,
+          waveform: row.b_waveform,
+        },
+      })),
     });
   });
 
@@ -376,10 +457,20 @@ export function createTracksRouter({ db, config }) {
       const genre = (useOverrides ? cleanText(fields.genre, 120) : '') || metadata.genre || null;
       const uploaderName = cleanText(fields.uploader_name, 60) || null;
 
-      const analyzedBpm = await analyzeBpm(tempPath, metadata.duration);
+      const [analyzedBpm, fingerprintAnalysis] = await Promise.all([
+        analyzeBpm(tempPath, metadata.duration),
+        analyzeFingerprint(tempPath, metadata.duration).catch(() => null),
+      ]);
       const bpm = analyzedBpm ?? metadata.bpm ?? null;
       const bpmSource =
         analyzedBpm != null ? 'analyzed' : metadata.bpm != null ? 'tag' : 'none';
+      const waveform = fingerprintAnalysis
+        ? JSON.stringify(fingerprintAnalysis.waveform)
+        : null;
+      const fingerprint = fingerprintAnalysis
+        ? JSON.stringify(fingerprintAnalysis.fingerprint)
+        : null;
+      const fingerprintSource = fingerprintAnalysis ? 'analyzed' : 'none';
 
       const storedName = `${crypto.randomUUID()}.${extension}`;
       destination = path.join(config.uploadsDir, storedName);
@@ -389,9 +480,9 @@ export function createTracksRouter({ db, config }) {
         .prepare(
           `INSERT INTO tracks
              (uploader_name, title, artist, album, genre, release_year, duration_sec,
-              bpm, bpm_source, original_name, stored_name, mime_type, size_bytes, sha256,
-              created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              bpm, bpm_source, waveform, fingerprint, fingerprint_source,
+              original_name, stored_name, mime_type, size_bytes, sha256, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           uploaderName,
@@ -403,6 +494,9 @@ export function createTracksRouter({ db, config }) {
           metadata.duration,
           bpm,
           bpmSource,
+          waveform,
+          fingerprint,
+          fingerprintSource,
           originalName,
           storedName,
           mimeForExtension(extension),
@@ -422,6 +516,15 @@ export function createTracksRouter({ db, config }) {
           db.prepare('UPDATE tracks SET cover_name = ? WHERE id = ?').run(coverName, trackId);
         } catch {
           // A cover is a bonus; never fail the upload because of it.
+        }
+      }
+
+      if (fingerprintAnalysis) {
+        try {
+          updateSimilaritiesForTrack(db, trackId);
+        } catch (error) {
+          // Similarity is a bonus; never fail the upload because of it.
+          console.warn(`[crate] similarity check failed for track ${trackId}:`, error);
         }
       }
 
@@ -815,39 +918,17 @@ export function createTracksRouter({ db, config }) {
   /* Bulk download                                                    */
   /* ---------------------------------------------------------------- */
 
-  router.get('/tracks/bulk-download', (req, res, next) => {
-    const requestedIds = String(req.query.ids ?? '')
-      .split(',')
-      .filter((value) => /^\d{1,12}$/.test(value))
-      .map((value) => Number(value));
-    const ids = [...new Set(requestedIds)].slice(0, 200);
+  function existingTrackFiles(rows) {
+    return rows.filter((track) => {
+      const filePath = path.join(config.uploadsDir, track.stored_name);
+      return path.dirname(filePath) === config.uploadsDir && fs.existsSync(filePath);
+    });
+  }
 
-    if (ids.length === 0) {
-      return next(
-        new HttpError(400, 'Select at least one track to download.', {
-          title: 'Nothing selected',
-        }),
-      );
-    }
-
-    const placeholders = ids.map(() => '?').join(', ');
-    const rows = db.prepare(`SELECT * FROM tracks WHERE id IN (${placeholders})`).all(...ids);
-    const byId = new Map(rows.map((track) => [track.id, track]));
-    const selected = ids
-      .map((id) => byId.get(id))
-      .filter(Boolean)
-      .filter((track) => {
-        const filePath = path.join(config.uploadsDir, track.stored_name);
-        return path.dirname(filePath) === config.uploadsDir && fs.existsSync(filePath);
-      });
-
-    if (selected.length === 0) {
-      return next(notFound('None of those files are available.'));
-    }
-
+  function streamTracksZip(req, res, next, tracks, archiveName) {
     const headers = {
       'Content-Type': 'application/zip',
-      'Content-Disposition': contentDisposition('crate-selection.zip'),
+      'Content-Disposition': contentDisposition(archiveName),
       'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff',
     };
@@ -857,10 +938,10 @@ export function createTracksRouter({ db, config }) {
       return res.status(200).set(headers).end();
     }
 
-    const updatePlaceholders = selected.map(() => '?').join(', ');
+    const updatePlaceholders = tracks.map(() => '?').join(', ');
     db.prepare(
       `UPDATE tracks SET download_count = download_count + 1 WHERE id IN (${updatePlaceholders})`,
-    ).run(...selected.map((track) => track.id));
+    ).run(...tracks.map((track) => track.id));
 
     const archive = new ZipArchive({ store: true });
     res.status(200).set(headers);
@@ -880,12 +961,72 @@ export function createTracksRouter({ db, config }) {
     archive.pipe(res);
 
     const usedNames = new Set();
-    for (const track of selected) {
+    for (const track of tracks) {
       archive.file(path.join(config.uploadsDir, track.stored_name), {
         name: uniqueArchiveName(track.original_name, usedNames),
       });
     }
-    Promise.resolve(archive.finalize()).catch(failArchive);
+    return Promise.resolve(archive.finalize()).catch(failArchive);
+  }
+
+  router.get('/tracks/bulk-download', (req, res, next) => {
+    const requestedIds = String(req.query.ids ?? '')
+      .split(',')
+      .filter((value) => /^\d{1,12}$/.test(value))
+      .map((value) => Number(value));
+    const ids = [...new Set(requestedIds)];
+
+    if (ids.length === 0) {
+      return next(
+        new HttpError(400, 'Select at least one track to download.', {
+          title: 'Nothing selected',
+        }),
+      );
+    }
+
+    if (ids.length > MAX_BULK_DOWNLOAD_TRACKS) {
+      return next(
+        new HttpError(
+          400,
+          `Select up to ${MAX_BULK_DOWNLOAD_TRACKS} files to download at once.`,
+          { title: 'Too many files' },
+        ),
+      );
+    }
+
+    const placeholders = ids.map(() => '?').join(', ');
+    const rows = db
+      .prepare(
+        `SELECT id, original_name, stored_name
+           FROM tracks WHERE id IN (${placeholders})`,
+      )
+      .all(...ids);
+    const byId = new Map(rows.map((track) => [track.id, track]));
+    const selected = existingTrackFiles(
+      ids.map((id) => byId.get(id)).filter(Boolean),
+    );
+
+    if (selected.length === 0) {
+      return next(notFound('None of those files are available.'));
+    }
+
+    return streamTracksZip(req, res, next, selected, 'crate-selection.zip');
+  });
+
+  router.get('/tracks/download-all', (req, res, next) => {
+    const rows = db
+      .prepare(
+        `SELECT id, original_name, stored_name
+           FROM tracks ORDER BY id ASC`,
+      )
+      .all();
+    const selected = existingTrackFiles(rows);
+
+    if (selected.length === 0) {
+      return next(notFound('No files are available.'));
+    }
+
+    return streamTracksZip(req, res, next, selected, 'crate-library.zip');
   });
 
   /* ---------------------------------------------------------------- */
@@ -901,6 +1042,7 @@ export function createTracksRouter({ db, config }) {
     return res.render('track', {
       title: track.title,
       track,
+      backHref: listBackHref(req.query, config),
       uploaderName: track.uploader_name || 'Anonymous',
       uploadedAtUnix: Number.isFinite(uploadedAtUnix) ? uploadedAtUnix : null,
     });

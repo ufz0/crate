@@ -5,6 +5,7 @@ import { loadConfig, prepareStorage } from './config.js';
 import { openDatabase } from './db.js';
 import { analyzeBpm } from './bpm.js';
 import { readAudioMetadata } from './audio.js';
+import { backfillMissingFingerprints, recomputeSimilarities } from './similarity.js';
 import { createTracksRouter } from './routes/tracks.js';
 import { ensureCsrfCookie, parseCookies } from './security.js';
 import { formatBytes, formatDate, formatDuration, formatNumber } from './format.js';
@@ -55,14 +56,18 @@ async function backfillMissingBpm(db, config) {
     tracks = db
       .prepare('SELECT id, stored_name FROM tracks WHERE bpm_source IS NULL')
       .all();
-  } catch {
+  } catch (error) {
+    console.warn('[crate] could not list tracks for BPM backfill:', error);
     return;
   }
 
   for (const track of tracks) {
-    const filePath = path.join(config.uploadsDir, track.stored_name);
-    if (path.dirname(filePath) !== config.uploadsDir) continue;
     try {
+      const filePath = path.join(config.uploadsDir, track.stored_name);
+      if (path.dirname(filePath) !== config.uploadsDir) continue;
+      // Leave tracks whose file is gone untouched, so a restored file is still
+      // analyzed on a later start instead of being locked to "none".
+      if (!fs.existsSync(filePath)) continue;
       const metadata = await readAudioMetadata(filePath);
       const analyzedBpm = await analyzeBpm(filePath, metadata.duration);
       const bpm = analyzedBpm ?? metadata.bpm ?? null;
@@ -70,8 +75,10 @@ async function backfillMissingBpm(db, config) {
       db.prepare(
         'UPDATE tracks SET bpm = ?, bpm_source = ? WHERE id = ? AND bpm_source IS NULL',
       ).run(bpm, source, track.id);
-    } catch {
-      // Missing or unreadable files simply keep their empty BPM.
+    } catch (error) {
+      // Tag and BPM helpers resolve instead of throwing for unreadable files,
+      // so a failure here is unexpected (usually the database) and worth a log.
+      console.warn(`[crate] BPM backfill failed for track ${track.id}:`, error);
     }
   }
 }
@@ -92,7 +99,26 @@ export function createApp(overrides = {}) {
   const db = openDatabase(config);
 
   // Existing tracks predate BPM extraction; read their tags in the background.
-  backfillMissingBpm(db, config).catch(() => {});
+  backfillMissingBpm(db, config).catch((error) => {
+    console.warn('[crate] BPM backfill stopped:', error);
+  });
+
+  // Fingerprints and their pair table arrived in v5. Analyze old tracks and
+  // rebuild pairs without delaying the server start.
+  setImmediate(() => {
+    (async () => {
+      const analyzed = await backfillMissingFingerprints(db, config);
+      // Uploads keep their own pairs up to date. A full pass is only needed
+      // when the backfill added fingerprints (for example after an upgrade).
+      if (analyzed > 0) await recomputeSimilarities(db);
+    })().catch((error) => {
+      console.warn('[crate] similarity backfill stopped:', error);
+    });
+  });
+
+  const countSimilarPairs = db.prepare(
+    'SELECT COUNT(*) AS count FROM track_similarities',
+  );
 
   const app = express();
   app.disable('x-powered-by');
@@ -100,9 +126,7 @@ export function createApp(overrides = {}) {
   app.set('views', path.join(config.projectRoot, 'views'));
 
   app.locals.secureCookies = config.secureCookies;
-  app.locals.appName = 'Crate';
   app.locals.assetVersion = Date.now().toString(36);
-  app.locals.maxUploadMb = Math.max(1, Math.round(config.maxUploadBytes / 1024 / 1024));
 
   app.use((req, res, next) => {
     res.set({
@@ -138,6 +162,8 @@ export function createApp(overrides = {}) {
     res.set('Cache-Control', 'no-store');
     res.locals.csrfToken = ensureCsrfCookie(req, res);
     res.locals.currentPath = req.path;
+    res.locals.similarPairCount =
+      req.path === '/similar' ? 0 : countSimilarPairs.get().count;
     res.locals.notice = Object.hasOwn(NOTICES, req.query.notice)
       ? NOTICES[req.query.notice]
       : null;

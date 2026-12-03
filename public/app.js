@@ -215,6 +215,43 @@
   });
 
   /* ---------------------------------------------------------------- */
+  /* Download confirmation                                             */
+  /* ---------------------------------------------------------------- */
+
+  var downloadLinks = Array.prototype.slice.call(
+    document.querySelectorAll('[data-download]'),
+  );
+  var downloadStatus = document.querySelector('[data-download-status]');
+  var DOWNLOAD_CONFIRMATION = 'Saved';
+
+  downloadLinks.forEach(function (link) {
+    var label = link.querySelector('[data-download-label]');
+    if (!label) return;
+
+    var downloadIcon = link.querySelector('[data-download-icon]');
+    var checkIcon = link.querySelector('[data-download-check]');
+
+    link.addEventListener('click', function () {
+      // A download link starts a file transfer without navigating, so this
+      // state stays until the page is reloaded. Restart the pulse if the link
+      // is clicked again while it is already saved.
+      link.classList.remove('is-downloaded');
+      void link.offsetWidth;
+      link.classList.add('is-downloaded');
+      label.textContent = DOWNLOAD_CONFIRMATION;
+      if (downloadIcon) downloadIcon.hidden = true;
+      if (checkIcon) checkIcon.hidden = false;
+
+      if (downloadStatus && !link.closest('[aria-live]')) {
+        downloadStatus.textContent = '';
+        window.setTimeout(function () {
+          downloadStatus.textContent = DOWNLOAD_CONFIRMATION;
+        }, 50);
+      }
+    });
+  });
+
+  /* ---------------------------------------------------------------- */
   /* Multi-select and batched download                                 */
   /* ---------------------------------------------------------------- */
 
@@ -223,8 +260,19 @@
     var bulkBar = document.querySelector('[data-bulk-bar]');
     var bulkCount = document.querySelector('[data-bulk-count]');
     var bulkDownload = document.querySelector('[data-bulk-download]');
+    var bulkDownloadLabel = bulkDownload
+      ? bulkDownload.querySelector('[data-download-label]')
+      : null;
+    var bulkDownloadIcon = bulkDownload
+      ? bulkDownload.querySelector('[data-download-icon]')
+      : null;
+    var bulkDownloadCheck = bulkDownload
+      ? bulkDownload.querySelector('[data-download-check]')
+      : null;
     var bulkClear = document.querySelector('[data-bulk-clear]');
+    var selectionHint = document.querySelector('[data-selection-hint]');
     var selectedTracks = new Set();
+    var bulkLimit = Number(bulkBar && bulkBar.getAttribute('data-bulk-limit')) || 0;
 
     function syncBulkBar() {
       var ids = Array.from(selectedTracks);
@@ -236,13 +284,33 @@
       if (bulkBar) bulkBar.hidden = ids.length === 0;
       if (bulkCount) bulkCount.textContent = String(ids.length);
       if (bulkDownload) {
+        // A changed selection is a new download, so drop the saved state.
+        if (bulkDownload.classList.contains('is-downloaded')) {
+          bulkDownload.classList.remove('is-downloaded');
+          if (bulkDownloadIcon) bulkDownloadIcon.hidden = false;
+          if (bulkDownloadCheck) bulkDownloadCheck.hidden = true;
+        }
         bulkDownload.href = '/tracks/bulk-download?ids=' + encodeURIComponent(ids.join(','));
-        bulkDownload.textContent =
+        var downloadLabel =
           ids.length === 1 ? 'Download 1 file' : 'Download ' + ids.length + ' files';
+        if (bulkDownloadLabel) bulkDownloadLabel.textContent = downloadLabel;
+        else bulkDownload.textContent = downloadLabel;
+      }
+      if (selectionHint) {
+        selectionHint.textContent =
+          bulkLimit > 0 && ids.length >= bulkLimit
+            ? 'Up to ' + bulkLimit + ' files can be downloaded at once.'
+            : 'Shift-click to select.';
       }
     }
 
     function setTrackSelected(id, selected) {
+      if (selected && bulkLimit > 0 && selectedTracks.size >= bulkLimit) {
+        // Keep the link in step with the server limit instead of sending a
+        // selection that would come back as a 400 and drop the selection.
+        syncBulkBar();
+        return;
+      }
       if (selected) selectedTracks.add(id);
       else selectedTracks.delete(id);
       syncBulkBar();

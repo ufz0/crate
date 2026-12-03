@@ -1,10 +1,26 @@
 <%- include('partials/head', { title: 'Library', bodyClass: '' }) %>
 
+<%
+  const listParams = new URLSearchParams();
+  if (query) listParams.set('q', query);
+  if (sort !== 'newest') listParams.set('sort', sort);
+  listParams.set('per_page', String(pageSize));
+  if (requestedPage > 1) listParams.set('page', String(requestedPage));
+  const listQuery = listParams.toString();
+%>
+
 <section class="page-head">
   <div class="page-head-copy">
     <h1 class="page-title">The shared crate</h1>
   </div>
   <div class="page-actions">
+    <% if (library.track_count > 0) { %>
+      <a class="button button--secondary" href="/tracks/download-all" data-download>
+        <span data-download-icon><%- include('partials/icons', { name: 'download' }) %></span>
+        <span data-download-check hidden><%- include('partials/icons', { name: 'check' }) %></span>
+        <span data-download-label>Download all</span>
+      </a>
+    <% } %>
     <a class="button button--primary" href="/upload">
       <%- include('partials/icons', { name: 'upload' }) %>
       Add music
@@ -66,14 +82,14 @@
     <% } %>
   </div>
 <% } else { %>
-  <div class="bulk-bar" data-bulk-bar aria-live="polite" hidden>
+  <div class="bulk-bar" data-bulk-bar data-bulk-limit="<%= bulkDownloadLimit %>" aria-live="polite" hidden>
     <span class="bulk-count"><strong data-bulk-count>0</strong> selected</span>
     <div class="bulk-actions">
-      <a class="button button--primary button--sm" href="/tracks/bulk-download" data-bulk-download>Download selected</a>
+      <a class="button button--primary button--sm" href="/tracks/bulk-download" data-bulk-download data-download><span data-download-icon><%- include('partials/icons', { name: 'download' }) %></span><span data-download-check hidden><%- include('partials/icons', { name: 'check' }) %></span><span data-download-label>Download selected</span></a>
       <button class="button button--ghost button--sm" type="button" data-bulk-clear>Clear</button>
     </div>
   </div>
-  <p class="selection-hint">Shift-click to select.</p>
+  <p class="selection-hint" data-selection-hint aria-live="polite">Shift-click to select.</p>
 
   <div class="track-list-head" aria-hidden="true">
     <span>Track</span>
@@ -84,16 +100,15 @@
   </div>
   <ul class="track-list">
     <% for (const track of tracks) { %>
-      <%- include('partials/track-row', { track }) %>
+      <%- include('partials/track-row', { track, listQuery }) %>
     <% } %>
   </ul>
 
   <% if (totalPages > 1) { %>
     <%
       const pageLink = (number) => {
-        const params = new URLSearchParams();
-        if (query) params.set('q', query);
-        if (sort !== 'newest') params.set('sort', sort);
+        const params = new URLSearchParams(listParams);
+        params.delete('page');
         params.set('per_page', String(pageSize));
         params.set('page', String(number));
         return '/?' + params.toString();

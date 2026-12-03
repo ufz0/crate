@@ -1,7 +1,9 @@
 <%
   const iconClass = `icon${typeof className === 'string' && className ? ` ${className}` : ''}`;
 %>
-<% if (name === 'library') { %>
+<% if (name === 'similar') { %>
+<svg class="<%= iconClass %>" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="12" r="6"/><circle cx="15" cy="12" r="6"/><circle cx="9" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg>
+<% } else if (name === 'library') { %>
 <svg class="<%= iconClass %>" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2.5"/><path d="M3 11h18M7.5 7v13M12 7v13M16.5 7v13"/></svg>
 <% } else if (name === 'upload') { %>
 <svg class="<%= iconClass %>" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15"/></svg>
