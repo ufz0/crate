@@ -1681,6 +1681,65 @@ test('sets can be built, sorted by BPM and manually overridden', async () => {
   assert.match(renamedPage.html, /Peak Time/);
 });
 
+test('a set can add every library song at once', async () => {
+  const csrf = await visitor.csrfFrom('/sets');
+  const setId = await createSet('Everything', csrf);
+  const seed = insertTrackFixture({
+    title: 'Seed Track',
+    artist: 'All Songs',
+    bpm: 110,
+    bpmSource: 'tag',
+  });
+  const other = insertTrackFixture({
+    title: 'Other Track',
+    artist: 'All Songs',
+    bpm: 120,
+    bpmSource: 'tag',
+  });
+  await addTrackToSet(setId, seed.id, csrf);
+
+  const before = await visitor.getPage(`/sets/${setId}`);
+  assert.match(before.html, new RegExp(`action="/sets/${setId}/tracks/all"`));
+  assert.match(before.html, /Add all songs/);
+
+  const total = bundle.db.prepare('SELECT COUNT(*) AS count FROM tracks').get().count;
+  const response = await visitor.postForm(`/sets/${setId}/tracks/all`, {
+    _csrf: csrf,
+  });
+  assert.equal(response.status, 302);
+
+  const members = bundle.db
+    .prepare('SELECT track_id, position FROM set_tracks WHERE set_id = ? ORDER BY position')
+    .all(setId);
+  assert.equal(members.length, total);
+  assert.equal(new Set(members.map((member) => member.track_id)).size, total);
+  assert.deepEqual(
+    members.map((member) => member.position),
+    Array.from({ length: total }, (_, index) => index + 1),
+  );
+
+  // Adding all again is idempotent.
+  const repeat = await visitor.postForm(`/sets/${setId}/tracks/all`, {
+    _csrf: csrf,
+  });
+  assert.equal(repeat.status, 302);
+  assert.equal(
+    bundle.db
+      .prepare('SELECT COUNT(*) AS count FROM set_tracks WHERE set_id = ?')
+      .get(setId).count,
+    total,
+  );
+
+  const after = await visitor.getPage(`/sets/${setId}`);
+  assert.match(after.html, /<button[^>]*disabled[^>]*>\s*All added<\/button>/);
+
+  const deleted = await visitor.postForm(`/sets/${setId}/delete`, {
+    _csrf: csrf,
+    confirm: 'yes',
+  });
+  assert.equal(deleted.status, 302);
+});
+
 test('set downloads stream a sanitized BPM-ordered zip without changing originals', async () => {
   const csrf = await visitor.csrfFrom('/sets');
   const setId = await createSet('Road / Trip?', csrf);

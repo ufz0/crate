@@ -1219,6 +1219,18 @@ select {
   font-size: 0.8rem;
 }
 
+.set-section-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.set-add-all {
+  display: flex;
+}
+
 .set-empty {
   padding: 22px;
   border: 1px dashed var(--border);
