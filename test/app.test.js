@@ -354,6 +354,7 @@ test('library is public, account-free and download-focused', async () => {
   assert.match(html, /The shared crate/);
   assert.doesNotMatch(html, /No accounts?/i);
   assert.match(html, /No files yet/);
+  assert.doesNotMatch(html, /Download all/);
   assert.doesNotMatch(html, /href="\/login"/);
   assert.doesNotMatch(html, /href="\/register"/);
   assert.doesNotMatch(html, /<audio[\s>]/i);
@@ -1173,6 +1174,44 @@ test('selected tracks download together as a zip archive', async () => {
   assert.match(html, /<span data-download-icon>/);
   assert.match(html, /<span data-download-check hidden>/);
   assert.match(html, /Shift-click to select/);
+});
+
+test('download all bundles every available track', async () => {
+  const total = bundle.db.prepare('SELECT COUNT(*) AS count FROM tracks').get().count;
+  assert.ok(total > 2, 'the fixture should contain several tracks');
+
+  const countFor = (id) =>
+    bundle.db.prepare('SELECT download_count FROM tracks WHERE id = ?').get(id)
+      .download_count;
+  const taggedBefore = countFor(tracks.taggedId);
+  const coverBefore = countFor(tracks.coverId);
+
+  const response = await fetch(`${base}/tracks/download-all`);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('content-type'), 'application/zip');
+  assert.match(response.headers.get('content-disposition'), /^attachment;/);
+  assert.match(response.headers.get('content-disposition'), /crate-library\.zip/);
+
+  const zip = new AdmZip(Buffer.from(await response.arrayBuffer()));
+  const entries = new Map(zip.getEntries().map((entry) => [entry.entryName, entry.getData()]));
+  assert.equal(entries.size, total);
+  assert.ok(entries.get('tagged.wav').equals(taggedWav));
+  assert.ok(entries.get('cover-fixture.mp3').equals(coverMp3));
+  assert.equal(countFor(tracks.taggedId), taggedBefore + 1);
+  assert.equal(countFor(tracks.coverId), coverBefore + 1);
+
+  const head = await fetch(`${base}/tracks/download-all`, { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get('content-type'), 'application/zip');
+  assert.equal(countFor(tracks.taggedId), taggedBefore + 1);
+
+  const library = await fetch(`${base}/`);
+  const html = await library.text();
+  assert.match(
+    html,
+    /<a[^>]*href="\/tracks\/download-all"[^>]*data-download(?=[\s>])[^>]*>/,
+  );
+  assert.match(html, /<span data-download-label>Download all<\/span>/);
 });
 
 test('bulk download rejects empty or unknown selections', async () => {

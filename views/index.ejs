@@ -14,6 +14,13 @@
     <h1 class="page-title">The shared crate</h1>
   </div>
   <div class="page-actions">
+    <% if (library.track_count > 0) { %>
+      <a class="button button--secondary" href="/tracks/download-all" data-download>
+        <span data-download-icon><%- include('partials/icons', { name: 'download' }) %></span>
+        <span data-download-check hidden><%- include('partials/icons', { name: 'check' }) %></span>
+        <span data-download-label>Download all</span>
+      </a>
+    <% } %>
     <a class="button button--primary" href="/upload">
       <%- include('partials/icons', { name: 'upload' }) %>
       Add music

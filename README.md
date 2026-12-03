@@ -9,7 +9,7 @@ Crate is a small, self-hosted music library built for **downloading**, with a li
 - Every upload is scanned into a compact waveform and audio fingerprint. Strongly similar recordings are listed in a top banner and the `/similar` view.
 - Multi-file uploads with a live progress row for each file, up to 150 files and 1 GB per file by default.
 - Files larger than `UPLOAD_CHUNK_MB` (40 MB by default) are uploaded in chunks, keeping requests below Cloudflare/proxy body limits.
-- Shift-click selection to download selected tracks together as a ZIP.
+- Shift-click selection to download selected tracks together as a ZIP, or download the whole library from the top of the page.
 - Public uploads for MP3, FLAC, WAV, OGG, Opus, M4A, AAC, AIFF and WMA files.
 - Reads title, artist, album, genre, year, duration and embedded cover art from tags.
 - Analyzes BPM from the audio itself (first 90 seconds), falling back to embedded BPM tags.
@@ -142,6 +142,7 @@ The tests cover anonymous upload, multi-file uploads, chunked uploads, per-file 
 | `GET /tracks/:id/stream` | Inline audio preview with HTTP byte-range support. |
 | `GET /tracks/:id/download` | Original file as `Content-Disposition: attachment`. |
 | `GET /tracks/bulk-download?ids=1,2` | Selected tracks as a ZIP archive (up to 200 per request). |
+| `GET /tracks/download-all` | Every available track as `crate-library.zip`. |
 | `GET /tracks/:id/cover` | Embedded cover art, if present. |
 | `GET /upload`, `POST /upload` | Add one or more audio files. No account needed. |
 | `POST /upload/init`, `/upload/chunk`, `/upload/complete` | Internal chunked-upload flow for large files. |

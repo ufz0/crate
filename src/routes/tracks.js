@@ -918,6 +918,57 @@ export function createTracksRouter({ db, config }) {
   /* Bulk download                                                    */
   /* ---------------------------------------------------------------- */
 
+  function existingTrackFiles(rows) {
+    return rows.filter((track) => {
+      const filePath = path.join(config.uploadsDir, track.stored_name);
+      return path.dirname(filePath) === config.uploadsDir && fs.existsSync(filePath);
+    });
+  }
+
+  function streamTracksZip(req, res, next, tracks, archiveName) {
+    const headers = {
+      'Content-Type': 'application/zip',
+      'Content-Disposition': contentDisposition(archiveName),
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    };
+
+    // HEAD must not read every selected file or count a download.
+    if (req.method === 'HEAD') {
+      return res.status(200).set(headers).end();
+    }
+
+    const updatePlaceholders = tracks.map(() => '?').join(', ');
+    db.prepare(
+      `UPDATE tracks SET download_count = download_count + 1 WHERE id IN (${updatePlaceholders})`,
+    ).run(...tracks.map((track) => track.id));
+
+    const archive = new ZipArchive({ store: true });
+    res.status(200).set(headers);
+
+    let archiveFailed = false;
+    const failArchive = (error) => {
+      if (archiveFailed) return;
+      archiveFailed = true;
+      if (!res.headersSent) next(error);
+      else if (!res.destroyed) res.destroy(error);
+    };
+
+    archive.on('warning', (error) => {
+      if (error.code !== 'ENOENT') console.warn('[crate] zip warning:', error);
+    });
+    archive.on('error', failArchive);
+    archive.pipe(res);
+
+    const usedNames = new Set();
+    for (const track of tracks) {
+      archive.file(path.join(config.uploadsDir, track.stored_name), {
+        name: uniqueArchiveName(track.original_name, usedNames),
+      });
+    }
+    return Promise.resolve(archive.finalize()).catch(failArchive);
+  }
+
   router.get('/tracks/bulk-download', (req, res, next) => {
     const requestedIds = String(req.query.ids ?? '')
       .split(',')
@@ -944,61 +995,38 @@ export function createTracksRouter({ db, config }) {
     }
 
     const placeholders = ids.map(() => '?').join(', ');
-    const rows = db.prepare(`SELECT * FROM tracks WHERE id IN (${placeholders})`).all(...ids);
+    const rows = db
+      .prepare(
+        `SELECT id, original_name, stored_name
+           FROM tracks WHERE id IN (${placeholders})`,
+      )
+      .all(...ids);
     const byId = new Map(rows.map((track) => [track.id, track]));
-    const selected = ids
-      .map((id) => byId.get(id))
-      .filter(Boolean)
-      .filter((track) => {
-        const filePath = path.join(config.uploadsDir, track.stored_name);
-        return path.dirname(filePath) === config.uploadsDir && fs.existsSync(filePath);
-      });
+    const selected = existingTrackFiles(
+      ids.map((id) => byId.get(id)).filter(Boolean),
+    );
 
     if (selected.length === 0) {
       return next(notFound('None of those files are available.'));
     }
 
-    const headers = {
-      'Content-Type': 'application/zip',
-      'Content-Disposition': contentDisposition('crate-selection.zip'),
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
-    };
+    return streamTracksZip(req, res, next, selected, 'crate-selection.zip');
+  });
 
-    // HEAD must not read every selected file or count a download.
-    if (req.method === 'HEAD') {
-      return res.status(200).set(headers).end();
+  router.get('/tracks/download-all', (req, res, next) => {
+    const rows = db
+      .prepare(
+        `SELECT id, original_name, stored_name
+           FROM tracks ORDER BY id ASC`,
+      )
+      .all();
+    const selected = existingTrackFiles(rows);
+
+    if (selected.length === 0) {
+      return next(notFound('No files are available.'));
     }
 
-    const updatePlaceholders = selected.map(() => '?').join(', ');
-    db.prepare(
-      `UPDATE tracks SET download_count = download_count + 1 WHERE id IN (${updatePlaceholders})`,
-    ).run(...selected.map((track) => track.id));
-
-    const archive = new ZipArchive({ store: true });
-    res.status(200).set(headers);
-
-    let archiveFailed = false;
-    const failArchive = (error) => {
-      if (archiveFailed) return;
-      archiveFailed = true;
-      if (!res.headersSent) next(error);
-      else if (!res.destroyed) res.destroy(error);
-    };
-
-    archive.on('warning', (error) => {
-      if (error.code !== 'ENOENT') console.warn('[crate] zip warning:', error);
-    });
-    archive.on('error', failArchive);
-    archive.pipe(res);
-
-    const usedNames = new Set();
-    for (const track of selected) {
-      archive.file(path.join(config.uploadsDir, track.stored_name), {
-        name: uniqueArchiveName(track.original_name, usedNames),
-      });
-    }
-    Promise.resolve(archive.finalize()).catch(failArchive);
+    return streamTracksZip(req, res, next, selected, 'crate-library.zip');
   });
 
   /* ---------------------------------------------------------------- */
