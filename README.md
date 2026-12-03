@@ -135,7 +135,7 @@ Run the integration suite (spins up the real HTTP app against a temporary data d
 npm test
 ```
 
-The tests cover anonymous upload, multi-file uploads, chunked uploads, per-file JSON results, CSRF, upload validation, metadata and cover extraction, embedded/analyzed/normalized BPM, manual overrides, background BPM detection, set building and sorting, set ZIP naming and download integrity, waveform/fingerprint similarity, single and bulk merge confirmation, 100%-only merge-all, hidden matches, preview byte-range streaming, ZIP batch downloads, search, pagination, preserved library state, download feedback markup, duplicate detection, escaping and filename safety, the absence of account routes/tables, and database migrations.
+The tests cover anonymous upload, multi-file uploads, chunked uploads, per-file JSON results, CSRF, upload validation, metadata and cover extraction, embedded/analyzed/normalized BPM, manual overrides, background BPM detection, set building, add-all, sorting, set ZIP naming and download integrity, waveform/fingerprint similarity, single and bulk merge confirmation, 100%-only merge-all, hidden matches, preview byte-range streaming, ZIP batch downloads, search, pagination, preserved library state, download feedback markup, duplicate detection, escaping and filename safety, the absence of account routes/tables, and database migrations.
 
 ## Routes
 
@@ -146,7 +146,7 @@ The tests cover anonymous upload, multi-file uploads, chunked uploads, per-file 
 | `GET /sets/:id` | Build a set, search the library, edit BPM and download it. |
 | `GET /sets/:id/download` | Stream the set as `<set-name>.zip`, ordered by BPM. |
 | `POST /sets`, `/sets/:id/rename`, `/sets/:id/delete` | Create, rename or delete a set. |
-| `POST /sets/:id/tracks`, `/sets/:id/remove` | Add or remove a track. |
+| `POST /sets/:id/tracks`, `/sets/:id/tracks/all`, `/sets/:id/remove` | Add one track, add every library song, or remove a track. |
 | `POST /sets/:id/bpm`, `/tracks/:id/bpm` | Set or clear a manual BPM override. |
 | `GET /sets/:id/status`, `/tracks/:id/bpm-status` | Poll whether background BPM detection is still running. |
 | `GET /similar` | Tracks whose audio fingerprints are strongly similar, with merge actions. |

@@ -112,6 +112,7 @@ export async function analyzeBpm(filePath, durationHint = null) {
 }
 
 const pendingByDb = new WeakMap();
+const queueByDb = new WeakMap();
 
 function pendingFor(db) {
   let pending = pendingByDb.get(db);
@@ -120,6 +121,33 @@ function pendingFor(db) {
     pendingByDb.set(db, pending);
   }
   return pending;
+}
+
+function queueFor(db) {
+  let queue = queueByDb.get(db);
+  if (!queue) {
+    queue = { running: false, ids: [] };
+    queueByDb.set(db, queue);
+  }
+  return queue;
+}
+
+function drainBpmQueue(db, config) {
+  const queue = queueFor(db);
+  if (queue.running) return;
+  const trackId = queue.ids.shift();
+  if (trackId === undefined) return;
+
+  queue.running = true;
+  detectStoredTrackBpm(db, config, trackId)
+    .catch((error) => {
+      console.warn(`[crate] BPM detection failed for track ${trackId}:`, error);
+    })
+    .finally(() => {
+      pendingFor(db).delete(trackId);
+      queue.running = false;
+      setImmediate(() => drainBpmQueue(db, config));
+    });
 }
 
 /**
@@ -168,14 +196,8 @@ export function queueBpmDetection(db, config, trackId) {
   const pending = pendingFor(db);
   if (pending.has(trackId)) return;
   pending.add(trackId);
-
-  setImmediate(() => {
-    detectStoredTrackBpm(db, config, trackId)
-      .catch((error) => {
-        console.warn(`[crate] BPM detection failed for track ${trackId}:`, error);
-      })
-      .finally(() => pending.delete(trackId));
-  });
+  queueFor(db).ids.push(trackId);
+  drainBpmQueue(db, config);
 }
 
 /** Startup backfill for tracks imported before BPM columns existed. */

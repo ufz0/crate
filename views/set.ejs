@@ -140,7 +140,22 @@
 <section class="set-panel set-add">
   <div class="set-section-head">
     <h2>Add tracks</h2>
-    <span class="set-section-meta"><%= formatNumber(libraryTotal) %> in library</span>
+    <div class="set-section-tools">
+      <span class="set-section-meta"><%= formatNumber(libraryCount) %> in library</span>
+      <% if (libraryCount > 0) { %>
+        <form class="set-add-all" method="post" action="/sets/<%= set.id %>/tracks/all">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+          <input type="hidden" name="q" value="<%= libraryQuery %>">
+          <input type="hidden" name="page" value="<%= libraryPage %>">
+          <button
+            class="button button--secondary button--sm"
+            type="submit"
+            title="Add every song in the library to this set"
+            <%= items.length >= libraryCount ? 'disabled' : '' %>
+          ><%= items.length >= libraryCount ? 'All added' : 'Add all songs' %></button>
+        </form>
+      <% } %>
+    </div>
   </div>
 
   <form class="library-tools" method="get" action="/sets/<%= set.id %>" role="search">

@@ -422,12 +422,14 @@ export function createTracksRouter({ db, config }) {
 
     const items = setTracks(setId);
     const library = setLibraryPage(setId, req.query.q, req.query.page);
+    const libraryCount = db.prepare('SELECT COUNT(*) AS count FROM tracks').get().count;
     return res.render('set', {
       title: set.name,
       set,
       items,
       totalBytes: items.reduce((total, track) => total + track.size_bytes, 0),
       pendingBpm: pendingSetBpmCount(setId),
+      libraryCount,
       library,
       libraryQuery: library.query,
       libraryPage: library.page,
@@ -487,6 +489,55 @@ export function createTracksRouter({ db, config }) {
 
     if (track.manual_bpm == null && track.bpm_source == null) {
       queueBpmDetection(db, config, trackId);
+    }
+    return res.redirect(setRedirectPath(setId, req.body));
+  });
+
+  router.post('/sets/:id/tracks/all', (req, res, next) => {
+    requireCsrf(req);
+    const setId = parseId(req.params.id);
+    if (!setId) return next(notFound('That set does not exist.'));
+    if (!selectSet.get(setId)) return next(notFound('That set does not exist.'));
+
+    const now = new Date().toISOString();
+    const added = db.transaction(() => {
+      const existing = new Set(
+        db
+          .prepare('SELECT track_id FROM set_tracks WHERE set_id = ?')
+          .all(setId)
+          .map((row) => row.track_id),
+      );
+      const tracks = db
+        .prepare(
+          `SELECT id, bpm_source, manual_bpm FROM tracks ORDER BY created_at ASC, id ASC`,
+        )
+        .all();
+      let position = db
+        .prepare('SELECT COALESCE(MAX(position), 0) AS position FROM set_tracks WHERE set_id = ?')
+        .get(setId).position;
+      const insert = db.prepare(
+        `INSERT OR IGNORE INTO set_tracks (set_id, track_id, position, added_at)
+         VALUES (?, ?, ?, ?)`,
+      );
+      const inserted = [];
+      for (const track of tracks) {
+        if (existing.has(track.id)) continue;
+        position += 1;
+        const result = insert.run(setId, track.id, position, now);
+        if (result.changes > 0) {
+          inserted.push(track);
+        }
+      }
+      if (inserted.length > 0) {
+        db.prepare('UPDATE sets SET updated_at = ? WHERE id = ?').run(now, setId);
+      }
+      return inserted;
+    })();
+
+    for (const track of added) {
+      if (track.manual_bpm == null && track.bpm_source == null) {
+        queueBpmDetection(db, config, track.id);
+      }
     }
     return res.redirect(setRedirectPath(setId, req.body));
   });
