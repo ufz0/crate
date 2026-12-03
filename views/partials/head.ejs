@@ -14,6 +14,8 @@
 <body class="<%= typeof bodyClass !== 'undefined' ? bodyClass : '' %>">
   <a class="skip-link" href="#main">Skip to content</a>
 
+  <%- include('similar-banner') %>
+
   <header class="mobile-header">
     <button class="icon-button" type="button" data-drawer-open aria-controls="sidebar" aria-expanded="false" aria-label="Open navigation">
       <%- include('icons', { name: 'menu' }) %>

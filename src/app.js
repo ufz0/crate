@@ -5,6 +5,7 @@ import { loadConfig, prepareStorage } from './config.js';
 import { openDatabase } from './db.js';
 import { analyzeBpm } from './bpm.js';
 import { readAudioMetadata } from './audio.js';
+import { backfillMissingFingerprints, recomputeSimilarities } from './similarity.js';
 import { createTracksRouter } from './routes/tracks.js';
 import { ensureCsrfCookie, parseCookies } from './security.js';
 import { formatBytes, formatDate, formatDuration, formatNumber } from './format.js';
@@ -102,6 +103,21 @@ export function createApp(overrides = {}) {
     console.warn('[crate] BPM backfill stopped:', error);
   });
 
+  // Fingerprints and their pair table arrived in v5. Analyze old tracks and
+  // rebuild pairs without delaying the server start.
+  setImmediate(() => {
+    (async () => {
+      await backfillMissingFingerprints(db, config);
+      await recomputeSimilarities(db);
+    })().catch((error) => {
+      console.warn('[crate] similarity backfill stopped:', error);
+    });
+  });
+
+  const countSimilarPairs = db.prepare(
+    'SELECT COUNT(*) AS count FROM track_similarities',
+  );
+
   const app = express();
   app.disable('x-powered-by');
   app.set('view engine', 'ejs');
@@ -144,6 +160,8 @@ export function createApp(overrides = {}) {
     res.set('Cache-Control', 'no-store');
     res.locals.csrfToken = ensureCsrfCookie(req, res);
     res.locals.currentPath = req.path;
+    res.locals.similarPairCount =
+      req.path === '/similar' ? 0 : countSimilarPairs.get().count;
     res.locals.notice = Object.hasOwn(NOTICES, req.query.notice)
       ? NOTICES[req.query.notice]
       : null;

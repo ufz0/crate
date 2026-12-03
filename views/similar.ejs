@@ -1,0 +1,50 @@
+<%- include('partials/head', { title: 'Similar', bodyClass: '' }) %>
+
+<section class="page-head">
+  <div class="page-head-copy">
+    <h1 class="page-title">Similar tracks</h1>
+  </div>
+</section>
+
+<% if (pairs.length === 0) { %>
+  <div class="empty-state">
+    <span class="empty-mark"><%- include('partials/icons', { name: 'similar' }) %></span>
+    <h2>No similar tracks yet</h2>
+    <p class="muted">Tracks are compared after upload.</p>
+  </div>
+<% } else { %>
+  <ol class="similar-list">
+    <% for (const pair of pairs) { %>
+      <li class="similar-pair">
+        <div class="similar-track">
+          <a class="track-cover-link" href="/tracks/<%= pair.a.id %>" tabindex="-1" aria-hidden="true">
+            <%- include('partials/cover', { track: pair.a, size: 'sm' }) %>
+          </a>
+          <div class="similar-track-body">
+            <a class="similar-title" href="/tracks/<%= pair.a.id %>"><%= pair.a.title %></a>
+            <span class="similar-artist"><%= pair.a.artist %></span>
+            <%- include('partials/waveform', { track: pair.a }) %>
+          </div>
+        </div>
+
+        <div class="similar-match">
+          <span class="similar-score"><%= Math.round(pair.score * 100) %>%</span>
+          <span class="similar-match-label">similar</span>
+        </div>
+
+        <div class="similar-track">
+          <a class="track-cover-link" href="/tracks/<%= pair.b.id %>" tabindex="-1" aria-hidden="true">
+            <%- include('partials/cover', { track: pair.b, size: 'sm' }) %>
+          </a>
+          <div class="similar-track-body">
+            <a class="similar-title" href="/tracks/<%= pair.b.id %>"><%= pair.b.title %></a>
+            <span class="similar-artist"><%= pair.b.artist %></span>
+            <%- include('partials/waveform', { track: pair.b }) %>
+          </div>
+        </div>
+      </li>
+    <% } %>
+  </ol>
+<% } %>
+
+<%- include('partials/foot') %>

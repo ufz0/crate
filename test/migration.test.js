@@ -7,7 +7,7 @@ import Database from 'better-sqlite3';
 import { loadConfig } from '../src/config.js';
 import { openDatabase } from '../src/db.js';
 
-test('a v1 account database is migrated to account-free v4 without losing tracks', () => {
+test('a v1 account database is migrated to account-free v5 without losing tracks', () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'crate-migration-'));
   const config = loadConfig({ dataDir });
   fs.mkdirSync(dataDir, { recursive: true });
@@ -100,6 +100,7 @@ test('a v1 account database is migrated to account-free v4 without losing tracks
       .all()
       .map((row) => row.name);
     assert.ok(tables.includes('tracks'));
+    assert.ok(tables.includes('track_similarities'));
     assert.ok(!tables.includes('users'));
     assert.ok(!tables.includes('sessions'));
 
@@ -107,10 +108,16 @@ test('a v1 account database is migrated to account-free v4 without losing tracks
     assert.ok(columns.includes('uploader_name'));
     assert.ok(columns.includes('bpm'));
     assert.ok(columns.includes('bpm_source'));
+    assert.ok(columns.includes('waveform'));
+    assert.ok(columns.includes('fingerprint'));
+    assert.ok(columns.includes('fingerprint_source'));
     assert.ok(!columns.includes('uploader_id'));
     assert.equal(track.bpm, null);
     assert.equal(track.bpm_source, null);
-    assert.equal(migrated.pragma('user_version', { simple: true }), 4);
+    assert.equal(track.waveform, null);
+    assert.equal(track.fingerprint, null);
+    assert.equal(track.fingerprint_source, null);
+    assert.equal(migrated.pragma('user_version', { simple: true }), 5);
     assert.equal(migrated.pragma('foreign_keys', { simple: true }), 1);
   } finally {
     if (migrated?.open) migrated.close();
@@ -118,7 +125,7 @@ test('a v1 account database is migrated to account-free v4 without losing tracks
   }
 });
 
-test('a v2 database gains BPM metadata without losing tracks', () => {
+test('a v2 database gains BPM and fingerprint metadata without losing tracks', () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'crate-migration-v2-'));
   const config = loadConfig({ dataDir });
   fs.mkdirSync(dataDir, { recursive: true });
@@ -184,7 +191,104 @@ test('a v2 database gains BPM metadata without losing tracks', () => {
     const columns = migrated.pragma('table_info(tracks)').map((column) => column.name);
     assert.ok(columns.includes('bpm'));
     assert.ok(columns.includes('bpm_source'));
-    assert.equal(migrated.pragma('user_version', { simple: true }), 4);
+    assert.ok(columns.includes('waveform'));
+    assert.ok(columns.includes('fingerprint'));
+    assert.ok(columns.includes('fingerprint_source'));
+    const tables = migrated
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all()
+      .map((row) => row.name);
+    assert.ok(tables.includes('track_similarities'));
+    assert.equal(migrated.pragma('user_version', { simple: true }), 5);
+  } finally {
+    if (migrated?.open) migrated.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('a v4 database gains fingerprints and the pair table without losing tracks', () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'crate-migration-v4-'));
+  const config = loadConfig({ dataDir });
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  const legacy = new Database(config.dbFile);
+  legacy.pragma('foreign_keys = ON');
+  legacy.exec(`
+    CREATE TABLE tracks (
+      id             INTEGER PRIMARY KEY AUTOINCREMENT,
+      uploader_name  TEXT,
+      title          TEXT NOT NULL,
+      artist         TEXT NOT NULL,
+      album          TEXT,
+      genre          TEXT,
+      release_year   INTEGER,
+      duration_sec   REAL,
+      bpm            REAL,
+      bpm_source     TEXT,
+      original_name  TEXT NOT NULL,
+      stored_name    TEXT NOT NULL UNIQUE,
+      cover_name     TEXT,
+      mime_type      TEXT NOT NULL,
+      size_bytes     INTEGER NOT NULL,
+      sha256         TEXT NOT NULL,
+      download_count INTEGER NOT NULL DEFAULT 0,
+      created_at     TEXT NOT NULL
+    );
+    PRAGMA user_version = 4;
+  `);
+  legacy
+    .prepare(
+      `INSERT INTO tracks
+         (id, uploader_name, title, artist, album, genre, release_year, duration_sec,
+          bpm, bpm_source, original_name, stored_name, cover_name, mime_type,
+          size_bytes, sha256, download_count, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      12,
+      'listener',
+      'Four Already',
+      'Stable Artist',
+      'Stable Album',
+      'Ambient',
+      2022,
+      240,
+      98.5,
+      'analyzed',
+      'stable.flac',
+      'stored-stable.flac',
+      null,
+      'audio/flac',
+      4096,
+      'd'.repeat(64),
+      7,
+      '2026-01-04T00:00:00.000Z',
+    );
+  legacy.close();
+
+  let migrated;
+  try {
+    migrated = openDatabase(config);
+    const track = migrated.prepare('SELECT * FROM tracks WHERE id = 12').get();
+    assert.ok(track);
+    assert.equal(track.title, 'Four Already');
+    assert.equal(track.bpm, 98.5);
+    assert.equal(track.bpm_source, 'analyzed');
+    assert.equal(track.waveform, null);
+    assert.equal(track.fingerprint, null);
+    assert.equal(track.fingerprint_source, null);
+
+    const columns = migrated.pragma('table_info(tracks)').map((column) => column.name);
+    assert.ok(columns.includes('waveform'));
+    assert.ok(columns.includes('fingerprint'));
+    assert.ok(columns.includes('fingerprint_source'));
+
+    const similarityColumns = migrated
+      .pragma('table_info(track_similarities)')
+      .map((column) => column.name);
+    assert.deepEqual(similarityColumns, ['track_a', 'track_b', 'score']);
+    assert.equal(migrated.pragma('user_version', { simple: true }), 5);
+    assert.equal(migrated.pragma('foreign_keys', { simple: true }), 1);
   } finally {
     if (migrated?.open) migrated.close();
     fs.rmSync(dataDir, { recursive: true, force: true });

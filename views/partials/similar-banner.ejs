@@ -1,0 +1,7 @@
+<% if (typeof similarPairCount === 'number' && similarPairCount > 0 && currentPath !== '/similar') { %>
+  <a class="similar-banner" href="/similar">
+    <span class="similar-banner-icon" aria-hidden="true"><%- include('icons', { name: 'similar' }) %></span>
+    <span class="similar-banner-text"><strong><%= similarPairCount %></strong> similar <%= similarPairCount === 1 ? 'pair' : 'pairs' %> found</span>
+    <span class="similar-banner-link">View</span>
+  </a>
+<% } %>
