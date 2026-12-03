@@ -78,7 +78,7 @@
   <div class="bulk-bar" data-bulk-bar data-bulk-limit="<%= bulkDownloadLimit %>" aria-live="polite" hidden>
     <span class="bulk-count"><strong data-bulk-count>0</strong> selected</span>
     <div class="bulk-actions">
-      <a class="button button--primary button--sm" href="/tracks/bulk-download" data-bulk-download data-download><span data-download-label>Download selected</span></a>
+      <a class="button button--primary button--sm" href="/tracks/bulk-download" data-bulk-download data-download><span data-download-icon><%- include('partials/icons', { name: 'download' }) %></span><span data-download-check hidden><%- include('partials/icons', { name: 'check' }) %></span><span data-download-label>Download selected</span></a>
       <button class="button button--ghost button--sm" type="button" data-bulk-clear>Clear</button>
     </div>
   </div>

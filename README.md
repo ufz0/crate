@@ -5,7 +5,7 @@ Crate is a small, self-hosted music library built for **downloading**, with a li
 ## What it does
 
 - A public library with search, sorting, pagination and download counts.
-- Download buttons confirm with a short "Saved" glow, and "Back to library" returns to the same page, sort, page size and search.
+- Download buttons fill orange with a "Saved" confirmation after a download and stay that way until the page is refreshed. "Back to library" returns to the same page, sort, page size and search.
 - Every upload is scanned into a compact waveform and audio fingerprint. Strongly similar recordings are listed in a top banner and the `/similar` view.
 - Multi-file uploads with a live progress row for each file, up to 150 files and 1 GB per file by default.
 - Files larger than `UPLOAD_CHUNK_MB` (40 MB by default) are uploaded in chunks, keeping requests below Cloudflare/proxy body limits.

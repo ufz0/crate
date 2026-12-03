@@ -195,6 +195,11 @@ select {
   height: 18px;
 }
 
+.button [data-download-icon],
+.button [data-download-check] {
+  display: inline-flex;
+}
+
 .button:disabled {
   opacity: 0.55;
   cursor: not-allowed;
@@ -280,7 +285,16 @@ select {
 }
 
 .button.is-downloaded {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-contrast);
   animation: download-glow 0.9s ease-out;
+}
+
+.button.is-downloaded:hover {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
+  color: var(--accent-contrast);
 }
 
 @keyframes download-glow {

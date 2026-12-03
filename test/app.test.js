@@ -482,6 +482,8 @@ test('tagged audio is stored with a display name and downloadable as an attachme
     ),
   );
   assert.match(trackPage.html, /<span data-download-label>Download file<\/span>/);
+  assert.match(trackPage.html, /<span data-download-icon>/);
+  assert.match(trackPage.html, /<span data-download-check hidden>/);
   assert.match(trackPage.html, /body class="has-player"/);
   assert.match(trackPage.html, /data-player-toggle/);
   assert.match(trackPage.html, /data-player-seek/);
@@ -506,6 +508,8 @@ test('tagged audio is stored with a display name and downloadable as an attachme
     libraryHtml,
     /<span class="download-label" data-download-label>Download<\/span>/,
   );
+  assert.match(libraryHtml, /<span data-download-icon>/);
+  assert.match(libraryHtml, /<span data-download-check hidden>/);
 
   const download = await fetch(`${base}/tracks/${tracks.taggedId}/download`);
   assert.equal(download.status, 200);
@@ -1166,6 +1170,8 @@ test('selected tracks download together as a zip archive', async () => {
   assert.match(html, /data-bulk-download/);
   assert.match(html, /<a[^>]*data-bulk-download[^>]*data-download(?=[\s>])[^>]*>/);
   assert.match(html, /<span data-download-label>Download selected<\/span>/);
+  assert.match(html, /<span data-download-icon>/);
+  assert.match(html, /<span data-download-check hidden>/);
   assert.match(html, /Shift-click to select/);
 });
 

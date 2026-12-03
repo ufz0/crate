@@ -19,7 +19,8 @@
 
     <div class="detail-actions">
       <a class="button button--primary button--lg" href="/tracks/<%= track.id %>/download" data-download>
-        <%- include('partials/icons', { name: 'download' }) %>
+        <span data-download-icon><%- include('partials/icons', { name: 'download' }) %></span>
+        <span data-download-check hidden><%- include('partials/icons', { name: 'check' }) %></span>
         <span data-download-label>Download file</span>
         <span class="button-note"><%= formatBytes(track.size_bytes) %></span>
       </a>
