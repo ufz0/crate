@@ -1,0 +1,21 @@
+<%
+  let peaks = [];
+  try {
+    const parsed = JSON.parse(track.waveform || '[]');
+    if (Array.isArray(parsed)) {
+      peaks = parsed.map((value) => {
+        const number = Number(value);
+        return Number.isFinite(number) ? Math.max(0, Math.min(100, number)) : 0;
+      });
+    }
+  } catch {
+    peaks = [];
+  }
+%>
+<% if (peaks.length > 0) { %>
+<svg class="waveform" viewBox="0 0 96 28" preserveAspectRatio="none" role="img" aria-label="Waveform">
+  <% peaks.forEach((peak, index) => { const height = Math.max(1.5, (peak / 100) * 27); const y = (28 - height) / 2; %><rect x="<%= index %>" y="<%= y.toFixed(2) %>" width="0.66" height="<%= height.toFixed(2) %>" rx="0.2"></rect><% }); %>
+</svg>
+<% } else { %>
+<span class="waveform waveform--empty" aria-hidden="true"></span>
+<% } %>

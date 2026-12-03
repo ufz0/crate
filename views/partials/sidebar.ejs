@@ -1,6 +1,7 @@
 <%
   const libraryActive = currentPath === '/' || currentPath.startsWith('/tracks/');
   const uploadActive = currentPath === '/upload';
+  const similarActive = currentPath === '/similar';
 %>
 <aside class="sidebar" id="sidebar" aria-label="Primary">
   <div class="sidebar-top">
@@ -26,6 +27,10 @@
     <a class="nav-item <%= uploadActive ? 'is-active' : '' %>" href="/upload"<%= uploadActive ? ' aria-current="page"' : '' %>>
       <%- include('icons', { name: 'upload' }) %>
       <span class="nav-label">Upload</span>
+    </a>
+    <a class="nav-item <%= similarActive ? 'is-active' : '' %>" href="/similar"<%= similarActive ? ' aria-current="page"' : '' %>>
+      <%- include('icons', { name: 'similar' }) %>
+      <span class="nav-label">Similar</span>
     </a>
   </nav>
 

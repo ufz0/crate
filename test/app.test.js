@@ -4,6 +4,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
+import { spawnSync } from 'node:child_process';
 import AdmZip from 'adm-zip';
 import { createApp } from '../src/app.js';
 
@@ -68,8 +69,7 @@ function makeWav({ title, artist, album, year, frequency = 440, seconds = 1 } = 
   return Buffer.concat([riff, body]);
 }
 
-function makeBeatWav({ bpm = 120, seconds = 20, sampleRate = 44100 } = {}) {
-  const samples = new Float32Array(sampleRate * seconds);
+function makeBeatWav({ bpm = 120, seconds = 20, sampleRate = 44100 } = {}) {  const samples = new Float32Array(sampleRate * seconds);
   const interval = (60 / bpm) * sampleRate;
 
   for (let beat = 0; beat * interval < samples.length; beat += 1) {
@@ -83,6 +83,47 @@ function makeBeatWav({ bpm = 120, seconds = 20, sampleRate = 44100 } = {}) {
           Math.sin((2 * Math.PI * 1800 * i) / sampleRate) * envelope * 0.4;
       }
     }
+  }
+
+  const dataSize = samples.length * 2;
+  const buffer = Buffer.alloc(44 + dataSize);
+  buffer.write('RIFF', 0);
+  buffer.writeUInt32LE(36 + dataSize, 4);
+  buffer.write('WAVE', 8);
+  buffer.write('fmt ', 12);
+  buffer.writeUInt32LE(16, 16);
+  buffer.writeUInt16LE(1, 20);
+  buffer.writeUInt16LE(1, 22);
+  buffer.writeUInt32LE(sampleRate, 24);
+  buffer.writeUInt32LE(sampleRate * 2, 28);
+  buffer.writeUInt16LE(2, 32);
+  buffer.writeUInt16LE(16, 34);
+  buffer.write('data', 36);
+  buffer.writeUInt32LE(dataSize, 40);
+
+  for (let i = 0; i < samples.length; i += 1) {
+    const value = Math.max(-32767, Math.min(32767, Math.round(samples[i] * 32767)));
+    buffer.writeInt16LE(value, 44 + i * 2);
+  }
+  return buffer;
+}
+
+function makePatternWav({ seconds = 8, sampleRate = 22050 } = {}) {
+  const samples = new Float32Array(sampleRate * seconds);
+  const notes = [261.63, 329.63, 392, 523.25, 440, 349.23];
+
+  for (let i = 0; i < samples.length; i += 1) {
+    const time = i / sampleRate;
+    const step = Math.floor(time * 3);
+    const note = notes[step % notes.length];
+    const sinceStep = time - step / 3;
+    const envelope = Math.exp(-sinceStep * 5.5);
+    samples[i] =
+      (Math.sin(2 * Math.PI * note * time) * 0.5 +
+        Math.sin(2 * Math.PI * note * 2 * time) * 0.12 +
+        Math.sin(2 * Math.PI * note * 3 * time) * 0.05) *
+      envelope *
+      (0.7 + 0.3 * Math.sin(2 * Math.PI * 0.5 * time));
   }
 
   const dataSize = samples.length * 2;
@@ -846,6 +887,162 @@ test('multiple files can be uploaded in one form submission', async () => {
   assert.match(await notice.text(), /The files are in the crate/);
 });
 
+test('similar recordings are paired across encodings and unrelated tones stay apart', async () => {
+  const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'crate-similar-'));
+  try {
+    const sourceWav = makePatternWav({ seconds: 8 });
+    const sourcePath = path.join(fixtureDir, 'pattern.wav');
+    const mp3Path = path.join(fixtureDir, 'pattern.mp3');
+    fs.writeFileSync(sourcePath, sourceWav);
+
+    const transcode = spawnSync(
+      'ffmpeg',
+      [
+        '-hide_banner',
+        '-v',
+        'error',
+        '-nostdin',
+        '-y',
+        '-i',
+        sourcePath,
+        '-filter:a',
+        'volume=0.35',
+        '-c:a',
+        'libmp3lame',
+        '-b:a',
+        '128k',
+        mp3Path,
+      ],
+      { encoding: 'utf8' },
+    );
+    assert.equal(transcode.status, 0, transcode.stderr);
+    const mp3Bytes = fs.readFileSync(mp3Path);
+    assert.notDeepEqual(mp3Bytes, sourceWav);
+
+    const csrf = await visitor.csrfFrom('/upload');
+    const wavUpload = await visitor.postMultipart(
+      '/upload',
+      {
+        _csrf: csrf,
+        title: 'Pattern Original',
+        artist: 'Similarity Test',
+        uploader_name: 'Similarity Test',
+      },
+      { buffer: sourceWav, name: 'pattern.wav' },
+    );
+    assert.equal(wavUpload.status, 302);
+    const wavId = Number(wavUpload.headers.get('location').match(/^\/tracks\/(\d+)/)[1]);
+
+    const mp3Upload = await visitor.postMultipart(
+      '/upload',
+      {
+        _csrf: csrf,
+        title: 'Pattern Transcode',
+        artist: 'Similarity Test',
+        uploader_name: 'Similarity Test',
+      },
+      { buffer: mp3Bytes, name: 'pattern.mp3', type: 'audio/mpeg' },
+    );
+    assert.equal(mp3Upload.status, 302);
+    const mp3Id = Number(mp3Upload.headers.get('location').match(/^\/tracks\/(\d+)/)[1]);
+
+    const stored = bundle.db
+      .prepare(
+        `SELECT id, sha256, waveform, fingerprint, fingerprint_source
+           FROM tracks WHERE id IN (?, ?) ORDER BY id ASC`,
+      )
+      .all(wavId, mp3Id);
+    assert.equal(stored.length, 2);
+    assert.notEqual(stored[0].sha256, stored[1].sha256);
+
+    for (const track of stored) {
+      assert.equal(track.fingerprint_source, 'analyzed');
+      const waveform = JSON.parse(track.waveform);
+      assert.equal(waveform.length, 96);
+      assert.ok(waveform.every((peak) => Number.isInteger(peak) && peak >= 0 && peak <= 100));
+      assert.ok(waveform.some((peak) => peak > 0));
+
+      const fingerprint = JSON.parse(track.fingerprint);
+      assert.ok(fingerprint.length >= 4);
+      assert.ok(
+        fingerprint.every(
+          (frame) =>
+            Array.isArray(frame) &&
+            frame.length === 9 &&
+            frame.every((value) => Number.isFinite(value)),
+        ),
+      );
+    }
+
+    const [trackA, trackB] = [Math.min(wavId, mp3Id), Math.max(wavId, mp3Id)];
+    const pair = bundle.db
+      .prepare(
+        'SELECT score FROM track_similarities WHERE track_a = ? AND track_b = ?',
+      )
+      .get(trackA, trackB);
+    assert.ok(pair, 'the two encodings should form a similar pair');
+    assert.ok(pair.score >= 0.85, `expected a strong match, got ${pair.score}`);
+    assert.ok(pair.score <= 1);
+
+    const library = await visitor.getPage('/');
+    assert.match(library.html, /class="similar-banner"/);
+    assert.match(library.html, /href="\/similar"/);
+    assert.match(library.html, /<strong>\d+<\/strong> similar pairs? found/);
+
+    const trackPage = await visitor.getPage(`/tracks/${wavId}`);
+    assert.match(trackPage.html, /class="similar-banner"/);
+
+    const similar = await visitor.getPage('/similar');
+    assert.equal(similar.response.status, 200);
+    assert.match(similar.html, /Pattern Original/);
+    assert.match(similar.html, /Pattern Transcode/);
+    assert.match(similar.html, /Similarity Test/);
+    assert.match(similar.html, /<span class="similar-score">\d{1,3}%<\/span>/);
+    assert.match(similar.html, /class="waveform"/);
+    assert.match(similar.html, /<rect /);
+    assert.match(similar.html, /class="nav-item is-active" href="\/similar"/);
+    assert.doesNotMatch(similar.html, /class="similar-banner"/);
+
+    const differentWav = makeWav({
+      title: 'Different Tone',
+      artist: 'Similarity Test',
+      frequency: 963,
+      seconds: 8,
+    });
+    const differentUpload = await visitor.postMultipart(
+      '/upload',
+      {
+        _csrf: csrf,
+        title: 'Different Tone',
+        artist: 'Similarity Test',
+      },
+      { buffer: differentWav, name: 'different-tone.wav' },
+    );
+    assert.equal(differentUpload.status, 302);
+    const differentId = Number(
+      differentUpload.headers.get('location').match(/^\/tracks\/(\d+)/)[1],
+    );
+
+    const differentTrack = bundle.db
+      .prepare('SELECT fingerprint_source FROM tracks WHERE id = ?')
+      .get(differentId);
+    assert.equal(differentTrack.fingerprint_source, 'analyzed');
+
+    const pairsForDifferent = bundle.db
+      .prepare(
+        'SELECT track_a, track_b FROM track_similarities WHERE track_a = ? OR track_b = ?',
+      )
+      .all(differentId, differentId);
+    const partners = new Set(
+      pairsForDifferent.flatMap((pair) => [pair.track_a, pair.track_b]),
+    );
+    assert.ok(!partners.has(wavId), 'the unrelated tone must not pair with the WAV');
+    assert.ok(!partners.has(mp3Id), 'the unrelated tone must not pair with the MP3');
+  } finally {
+    fs.rmSync(fixtureDir, { recursive: true, force: true });
+  }
+});
+
 test('beat analysis derives BPM from the audio instead of tags', async () => {
   const beatWav = makeBeatWav({ bpm: 120, seconds: 20 });
   const csrf = await visitor.csrfFrom('/upload');
@@ -1042,6 +1239,7 @@ test('there is no delete endpoint and no account tables', async () => {
     .all()
     .map((row) => row.name);
   assert.ok(tables.includes('tracks'));
+  assert.ok(tables.includes('track_similarities'));
   assert.ok(!tables.includes('users'), 'users table should be gone');
   assert.ok(!tables.includes('sessions'), 'sessions table should be gone');
 
@@ -1049,10 +1247,13 @@ test('there is no delete endpoint and no account tables', async () => {
   assert.ok(columns.includes('uploader_name'));
   assert.ok(columns.includes('bpm'));
   assert.ok(columns.includes('bpm_source'));
+  assert.ok(columns.includes('waveform'));
+  assert.ok(columns.includes('fingerprint'));
+  assert.ok(columns.includes('fingerprint_source'));
   assert.ok(!columns.includes('uploader_id'));
 
   const version = bundle.db.pragma('user_version', { simple: true });
-  assert.equal(version, 4);
+  assert.equal(version, 5);
 
   const csrf = await visitor.csrfFrom('/upload');
   const deletion = await fetch(`${base}/tracks/${tracks.taggedId}/delete`, {

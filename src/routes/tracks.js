@@ -19,6 +19,8 @@ import {
   SUPPORTED_EXTENSIONS,
 } from '../audio.js';
 import { analyzeBpm } from '../bpm.js';
+import { analyzeFingerprint } from '../fingerprint.js';
+import { updateSimilaritiesForTrack } from '../similarity.js';
 import { HttpError, notFound } from '../errors.js';
 import { cleanText, isValidCsrf } from '../security.js';
 
@@ -252,6 +254,47 @@ export function createTracksRouter({ db, config }) {
   });
 
   /* ---------------------------------------------------------------- */
+  /* Similar tracks                                                   */
+  /* ---------------------------------------------------------------- */
+
+  router.get('/similar', (_req, res) => {
+    const rows = db
+      .prepare(
+        `SELECT s.score,
+                a.id AS a_id, a.title AS a_title, a.artist AS a_artist,
+                a.cover_name AS a_cover, a.waveform AS a_waveform,
+                b.id AS b_id, b.title AS b_title, b.artist AS b_artist,
+                b.cover_name AS b_cover, b.waveform AS b_waveform
+           FROM track_similarities s
+           JOIN tracks a ON a.id = s.track_a
+           JOIN tracks b ON b.id = s.track_b
+          ORDER BY s.score DESC, a.id ASC, b.id ASC`,
+      )
+      .all();
+
+    res.render('similar', {
+      title: 'Similar',
+      pairs: rows.map((row) => ({
+        score: row.score,
+        a: {
+          id: row.a_id,
+          title: row.a_title,
+          artist: row.a_artist,
+          cover_name: row.a_cover,
+          waveform: row.a_waveform,
+        },
+        b: {
+          id: row.b_id,
+          title: row.b_title,
+          artist: row.b_artist,
+          cover_name: row.b_cover,
+          waveform: row.b_waveform,
+        },
+      })),
+    });
+  });
+
+  /* ---------------------------------------------------------------- */
   /* Upload                                                           */
   /* ---------------------------------------------------------------- */
 
@@ -414,10 +457,20 @@ export function createTracksRouter({ db, config }) {
       const genre = (useOverrides ? cleanText(fields.genre, 120) : '') || metadata.genre || null;
       const uploaderName = cleanText(fields.uploader_name, 60) || null;
 
-      const analyzedBpm = await analyzeBpm(tempPath, metadata.duration);
+      const [analyzedBpm, fingerprintAnalysis] = await Promise.all([
+        analyzeBpm(tempPath, metadata.duration),
+        analyzeFingerprint(tempPath, metadata.duration).catch(() => null),
+      ]);
       const bpm = analyzedBpm ?? metadata.bpm ?? null;
       const bpmSource =
         analyzedBpm != null ? 'analyzed' : metadata.bpm != null ? 'tag' : 'none';
+      const waveform = fingerprintAnalysis
+        ? JSON.stringify(fingerprintAnalysis.waveform)
+        : null;
+      const fingerprint = fingerprintAnalysis
+        ? JSON.stringify(fingerprintAnalysis.fingerprint)
+        : null;
+      const fingerprintSource = fingerprintAnalysis ? 'analyzed' : 'none';
 
       const storedName = `${crypto.randomUUID()}.${extension}`;
       destination = path.join(config.uploadsDir, storedName);
@@ -427,9 +480,9 @@ export function createTracksRouter({ db, config }) {
         .prepare(
           `INSERT INTO tracks
              (uploader_name, title, artist, album, genre, release_year, duration_sec,
-              bpm, bpm_source, original_name, stored_name, mime_type, size_bytes, sha256,
-              created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              bpm, bpm_source, waveform, fingerprint, fingerprint_source,
+              original_name, stored_name, mime_type, size_bytes, sha256, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           uploaderName,
@@ -441,6 +494,9 @@ export function createTracksRouter({ db, config }) {
           metadata.duration,
           bpm,
           bpmSource,
+          waveform,
+          fingerprint,
+          fingerprintSource,
           originalName,
           storedName,
           mimeForExtension(extension),
@@ -460,6 +516,15 @@ export function createTracksRouter({ db, config }) {
           db.prepare('UPDATE tracks SET cover_name = ? WHERE id = ?').run(coverName, trackId);
         } catch {
           // A cover is a bonus; never fail the upload because of it.
+        }
+      }
+
+      if (fingerprintAnalysis) {
+        try {
+          updateSimilaritiesForTrack(db, trackId);
+        } catch (error) {
+          // Similarity is a bonus; never fail the upload because of it.
+          console.warn(`[crate] similarity check failed for track ${trackId}:`, error);
         }
       }
 
