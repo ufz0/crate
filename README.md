@@ -11,10 +11,11 @@ Crate is a small, self-hosted music library built for **downloading**, with a li
 - Matches that are not duplicates can be hidden from `/similar` with a confirmation step. Hiding only suppresses the pair; downloads and files are untouched.
 - Multi-file uploads with a live progress row for each file, up to 150 files and 1 GB per file by default.
 - Files larger than `UPLOAD_CHUNK_MB` (40 MB by default) are uploaded in chunks, keeping requests below Cloudflare/proxy body limits.
+- Build DJ sets from library tracks. Sets persist, can be renamed or deleted, and are always shown by BPM with stable add-order ties. Set downloads are streamed as uncompressed ZIPs with numbered, sanitized `01 - 092 BPM - Artist - Title.ext` files.
 - Shift-click selection to download selected tracks together as a ZIP, or download the whole library from the top of the page.
 - Public uploads for MP3, FLAC, WAV, OGG, Opus, M4A, AAC, AIFF and WMA files.
 - Reads title, artist, album, genre, year, duration and embedded cover art from tags.
-- Analyzes BPM from the audio itself (first 90 seconds), falling back to embedded BPM tags.
+- Reads embedded BPM tags first; when missing, analyzes the audio in the background and normalizes half/double-time results to 70–180 BPM. Manual BPM overrides always win.
 - Optional display name per upload for attribution. It creates no account and is shown as "Anonymous" when empty.
 - A custom Spotify-style preview player with play/pause, seek, volume, mute and ±10-second controls, backed by HTTP byte-range streaming.
 - Upload times are sent as Unix timestamps and rendered in the visitor's local timezone.
@@ -22,7 +23,7 @@ Crate is a small, self-hosted music library built for **downloading**, with a li
 - Light and dark themes, keyboard-friendly UI, mobile navigation.
 - SQLite database plus flat-file storage in one data directory.
 
-There is no login, registration, user table, session, password, role, admin area or approval step. The state-changing forms are uploads plus the merge and hide actions on `/similar`; all are protected by a CSRF token.
+There is no login, registration, user table, session, password, role, admin area or approval step. Uploads, set edits, BPM overrides, merges and hides are protected by a CSRF token.
 
 ### Uploading and selecting multiple files
 
@@ -32,7 +33,7 @@ In the library, hold Shift while clicking a track row to select it. A download b
 
 ### No general delete button
 
-Because there are no accounts, there is no owner who could safely delete an arbitrary file. Crate therefore has no standalone delete endpoint. The `/similar` view can merge duplicate recordings; merging keeps the older entry and permanently removes the duplicate file. Hiding a match only suppresses it from Similar and never deletes anything. To remove any other track, delete it from the Docker volume (or use the SQLite database directly). Files that are uploaded are public to stream and download.
+Because there are no accounts, there is no owner who could safely delete an arbitrary file. Crate therefore has no standalone track-delete endpoint. The `/similar` view can merge duplicate recordings; merging keeps the older entry and permanently removes the duplicate file. Hiding a match only suppresses it from Similar and never deletes anything. DJ sets can be deleted without touching the library files. To remove any other track, delete it from the Docker volume (or use the SQLite database directly). Files that are uploaded are public to stream and download.
 
 ## Run it with Docker
 
@@ -134,13 +135,20 @@ Run the integration suite (spins up the real HTTP app against a temporary data d
 npm test
 ```
 
-The tests cover anonymous upload, multi-file uploads, chunked uploads, per-file JSON results, CSRF, upload validation, metadata and cover extraction, audio BPM analysis, waveform/fingerprint similarity, single and bulk merge confirmation, 100%-only merge-all, hidden matches, download integrity and attachment headers, preview byte-range streaming, ZIP batch downloads, search, pagination, preserved library state, download feedback markup, duplicate detection, escaping and filename safety, the absence of account routes/tables, and database migrations.
+The tests cover anonymous upload, multi-file uploads, chunked uploads, per-file JSON results, CSRF, upload validation, metadata and cover extraction, embedded/analyzed/normalized BPM, manual overrides, background BPM detection, set building and sorting, set ZIP naming and download integrity, waveform/fingerprint similarity, single and bulk merge confirmation, 100%-only merge-all, hidden matches, preview byte-range streaming, ZIP batch downloads, search, pagination, preserved library state, download feedback markup, duplicate detection, escaping and filename safety, the absence of account routes/tables, and database migrations.
 
 ## Routes
 
 | Route | Description |
 | --- | --- |
 | `GET /` | Library with search, sort and pagination. |
+| `GET /sets` | Create and browse DJ sets. |
+| `GET /sets/:id` | Build a set, search the library, edit BPM and download it. |
+| `GET /sets/:id/download` | Stream the set as `<set-name>.zip`, ordered by BPM. |
+| `POST /sets`, `/sets/:id/rename`, `/sets/:id/delete` | Create, rename or delete a set. |
+| `POST /sets/:id/tracks`, `/sets/:id/remove` | Add or remove a track. |
+| `POST /sets/:id/bpm`, `/tracks/:id/bpm` | Set or clear a manual BPM override. |
+| `GET /sets/:id/status`, `/tracks/:id/bpm-status` | Poll whether background BPM detection is still running. |
 | `GET /similar` | Tracks whose audio fingerprints are strongly similar, with merge actions. |
 | `POST /similar/merge` | Merge one confirmed pair; keeps the older track. |
 | `POST /similar/merge-all` | Merge all connected pairs with a 100% match. |
@@ -160,11 +168,11 @@ The tests cover anonymous upload, multi-file uploads, chunked uploads, per-file 
 ## How it is built
 
 - **Express 5** with server-rendered **EJS** pages; no client framework.
-- **better-sqlite3** in WAL mode for track metadata only.
+- **better-sqlite3** in WAL mode for track metadata and DJ sets.
 - **multer** writes uploads to a temporary directory, then the server validates the file signature, extracts tags with **music-metadata**, hashes the bytes for deduplication and moves the file into place. Batch uploads are processed one file at a time. Large files use `/upload/init` → `/upload/chunk` → `/upload/complete`, with an idempotent completion marker for safe retries.
-- **ffmpeg** decodes a bounded audio sample and **music-tempo** analyzes the beat grid to derive BPM without relying on tags; embedded BPM is only a fallback.
+- **ffmpeg** decodes a bounded audio sample and **music-tempo** analyzes the beat grid only when a file has no embedded BPM tag. Results are cached in SQLite and normalized to 70–180 BPM; manual overrides are stored separately and always win.
 - The same decode feeds a compact waveform and spectral fingerprint (`src/fingerprint.js`). Fingerprints are compared against existing tracks to maintain the `track_similarities` pairs behind the banner and `/similar` view; comparison uses the first 60 seconds and tolerates encoding, bitrate and volume changes.
-- **archiver** streams selected tracks as an uncompressed ZIP, with duplicate entry names disambiguated.
+- **archiver** streams selected tracks and BPM-ordered sets as uncompressed ZIPs. Set entries are sanitized and numbered for cross-platform file managers and DJ software.
 - CSRF double-submit tokens on the upload form, HttpOnly + SameSite cookie, a strict Content-Security-Policy, `nosniff` and no inline scripts or styles.
 - Uploaded files are never executed; previews are streamed inline as audio MIME types with `X-Content-Type-Options: nosniff`, while downloads are forced through `Content-Disposition: attachment`.
 
@@ -193,7 +201,7 @@ Crate v2 migrates an existing v1 database automatically on startup:
 ## Known limitations
 
 - No delete endpoint or moderation UI; remove files from the data volume.
-- BPM is analyzed from the first 90 seconds of audio. Tracks shorter than 10 seconds or undecodable files fall back to embedded BPM tags; untagged tracks show `—`.
+- Embedded BPM is used first. If it is missing, the first 90 seconds are analyzed in the background; files under 10 seconds or undecodable files show `—` unless a manual BPM is set. Half/double-time detections are normalized to 70–180 BPM.
 - Similarity uses the first 60 seconds and flags strongly similar recordings, not covers or remixes. Files under ~0.8 seconds are not fingerprinted. Full pair rebuilding is O(n²), but only runs after a backfill of old tracks; uploads update pairs incrementally.
 - Merging is permanent and has no undo: the duplicate row, its audio file and any untransferred cover are deleted. "Merge all" only touches pairs at 100% similarity; single merges can be applied to any pair shown on `/similar`.
 - Hiding a pair is also permanent: it is stored in `ignored_similarities` and has no restore UI. The tracks, downloads and files are not changed.

@@ -7,7 +7,7 @@ import Database from 'better-sqlite3';
 import { loadConfig } from '../src/config.js';
 import { openDatabase } from '../src/db.js';
 
-test('a v1 account database is migrated to account-free v6 without losing tracks', () => {
+test('a v1 account database is migrated to account-free v7 without losing tracks', () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'crate-migration-'));
   const config = loadConfig({ dataDir });
   fs.mkdirSync(dataDir, { recursive: true });
@@ -102,6 +102,8 @@ test('a v1 account database is migrated to account-free v6 without losing tracks
     assert.ok(tables.includes('tracks'));
     assert.ok(tables.includes('track_similarities'));
     assert.ok(tables.includes('ignored_similarities'));
+    assert.ok(tables.includes('sets'));
+    assert.ok(tables.includes('set_tracks'));
     assert.ok(!tables.includes('users'));
     assert.ok(!tables.includes('sessions'));
 
@@ -109,16 +111,18 @@ test('a v1 account database is migrated to account-free v6 without losing tracks
     assert.ok(columns.includes('uploader_name'));
     assert.ok(columns.includes('bpm'));
     assert.ok(columns.includes('bpm_source'));
+    assert.ok(columns.includes('manual_bpm'));
     assert.ok(columns.includes('waveform'));
     assert.ok(columns.includes('fingerprint'));
     assert.ok(columns.includes('fingerprint_source'));
     assert.ok(!columns.includes('uploader_id'));
     assert.equal(track.bpm, null);
     assert.equal(track.bpm_source, null);
+    assert.equal(track.manual_bpm, null);
     assert.equal(track.waveform, null);
     assert.equal(track.fingerprint, null);
     assert.equal(track.fingerprint_source, null);
-    assert.equal(migrated.pragma('user_version', { simple: true }), 6);
+    assert.equal(migrated.pragma('user_version', { simple: true }), 7);
     assert.equal(migrated.pragma('foreign_keys', { simple: true }), 1);
   } finally {
     if (migrated?.open) migrated.close();
@@ -192,6 +196,7 @@ test('a v2 database gains BPM and fingerprint metadata without losing tracks', (
     const columns = migrated.pragma('table_info(tracks)').map((column) => column.name);
     assert.ok(columns.includes('bpm'));
     assert.ok(columns.includes('bpm_source'));
+    assert.ok(columns.includes('manual_bpm'));
     assert.ok(columns.includes('waveform'));
     assert.ok(columns.includes('fingerprint'));
     assert.ok(columns.includes('fingerprint_source'));
@@ -201,14 +206,16 @@ test('a v2 database gains BPM and fingerprint metadata without losing tracks', (
       .map((row) => row.name);
     assert.ok(tables.includes('track_similarities'));
     assert.ok(tables.includes('ignored_similarities'));
-    assert.equal(migrated.pragma('user_version', { simple: true }), 6);
+    assert.ok(tables.includes('sets'));
+    assert.ok(tables.includes('set_tracks'));
+    assert.equal(migrated.pragma('user_version', { simple: true }), 7);
   } finally {
     if (migrated?.open) migrated.close();
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });
 
-test('a v5 database gains the ignored similarity table without losing tracks', () => {
+test('a v5 database gains the ignored similarity and set tables without losing tracks', () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'crate-migration-v5-'));
   const config = loadConfig({ dataDir });
   fs.mkdirSync(dataDir, { recursive: true });
@@ -221,7 +228,7 @@ test('a v5 database gains the ignored similarity table without losing tracks', (
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
-      'Kept Through v6',
+      'Kept Through v7',
       'Migration Test',
       'v5.wav',
       'v5.wav',
@@ -238,14 +245,16 @@ test('a v5 database gains the ignored similarity table without losing tracks', (
   try {
     migrated = openDatabase(config);
     const track = migrated.prepare('SELECT title FROM tracks').get();
-    assert.equal(track.title, 'Kept Through v6');
+    assert.equal(track.title, 'Kept Through v7');
 
     const tables = migrated
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
       .all()
       .map((row) => row.name);
     assert.ok(tables.includes('ignored_similarities'));
-    assert.equal(migrated.pragma('user_version', { simple: true }), 6);
+    assert.ok(tables.includes('sets'));
+    assert.ok(tables.includes('set_tracks'));
+    assert.equal(migrated.pragma('user_version', { simple: true }), 7);
   } finally {
     if (migrated?.open) migrated.close();
     fs.rmSync(dataDir, { recursive: true, force: true });
@@ -325,9 +334,17 @@ test('a v4 database gains fingerprints and the pair table without losing tracks'
     assert.equal(track.fingerprint_source, null);
 
     const columns = migrated.pragma('table_info(tracks)').map((column) => column.name);
+    assert.ok(columns.includes('manual_bpm'));
     assert.ok(columns.includes('waveform'));
     assert.ok(columns.includes('fingerprint'));
     assert.ok(columns.includes('fingerprint_source'));
+
+    const tables = migrated
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all()
+      .map((row) => row.name);
+    assert.ok(tables.includes('sets'));
+    assert.ok(tables.includes('set_tracks'));
 
     const similarityColumns = migrated
       .pragma('table_info(track_similarities)')
@@ -338,7 +355,7 @@ test('a v4 database gains fingerprints and the pair table without losing tracks'
       .pragma('table_info(ignored_similarities)')
       .map((column) => column.name);
     assert.deepEqual(ignoredColumns, ['track_a', 'track_b', 'created_at']);
-    assert.equal(migrated.pragma('user_version', { simple: true }), 6);
+    assert.equal(migrated.pragma('user_version', { simple: true }), 7);
     assert.equal(migrated.pragma('foreign_keys', { simple: true }), 1);
   } finally {
     if (migrated?.open) migrated.close();

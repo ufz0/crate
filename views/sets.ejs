@@ -1,0 +1,52 @@
+<%- include('partials/head', { title: 'Sets', bodyClass: '' }) %>
+
+<section class="page-head">
+  <div class="page-head-copy">
+    <h1 class="page-title">Sets</h1>
+  </div>
+</section>
+
+<%- include('partials/notice') %>
+
+<form class="set-create" method="post" action="/sets">
+  <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+  <div class="field">
+    <label for="set-name">New set</label>
+    <input class="input" id="set-name" name="name" maxlength="120" placeholder="Set name" required>
+  </div>
+  <button class="button button--primary" type="submit">Create set</button>
+</form>
+
+<% if (sets.length === 0) { %>
+  <div class="empty-state">
+    <span class="empty-mark"><%- include('partials/icons', { name: 'sets' }) %></span>
+    <h2>No sets yet</h2>
+    <p class="muted">Create a set, then add tracks in BPM order.</p>
+  </div>
+<% } else { %>
+  <ul class="set-list">
+    <% for (const set of sets) { %>
+      <li class="set-card">
+        <div class="set-card-main">
+          <a class="set-card-name" href="/sets/<%= set.id %>"><%= set.name %></a>
+          <span class="set-card-meta">
+            <%= formatNumber(set.track_count) %> <%= set.track_count === 1 ? 'track' : 'tracks' %>
+            · <%= formatBytes(set.total_bytes) %>
+            · updated <%= formatDate(set.updated_at) %>
+          </span>
+        </div>
+        <div class="set-card-actions">
+          <a class="button button--secondary button--sm" href="/sets/<%= set.id %>">Open</a>
+          <form method="post" action="/sets/<%= set.id %>/delete" data-delete-set data-set-name="<%= set.name %>">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <input type="hidden" name="confirm" value="">
+            <button class="button button--ghost button--sm" type="submit">Delete</button>
+          </form>
+        </div>
+      </li>
+    <% } %>
+  </ul>
+<% } %>
+
+<%- include('partials/confirm-dialog') %>
+<%- include('partials/foot') %>

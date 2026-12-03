@@ -99,6 +99,7 @@ function mergedValues(keep, remove) {
     releaseYear: keep.release_year ?? remove.release_year,
     bpm: keep.bpm ?? remove.bpm,
     bpmSource: keep.bpm != null ? keep.bpm_source : remove.bpm_source,
+    manualBpm: keep.manual_bpm ?? remove.manual_bpm,
     coverName: keep.cover_name || remove.cover_name,
     uploaderName: keep.uploader_name || remove.uploader_name,
     downloadCount: keep.download_count + remove.download_count,
@@ -168,12 +169,28 @@ export async function mergeTrackPair(db, config, idA, idB) {
       insertIgnored.run(trackA, trackB, pair.created_at);
     }
 
+    // Keep set membership when a duplicate is merged away. If the kept track
+    // is already in that set, the removed membership simply cascades.
+    const setMemberships = db
+      .prepare('SELECT set_id, position, added_at FROM set_tracks WHERE track_id = ?')
+      .all(removeId);
+    const alreadyInSet = db.prepare(
+      'SELECT 1 AS found FROM set_tracks WHERE set_id = ? AND track_id = ?',
+    );
+    const moveMembership = db.prepare(
+      'UPDATE set_tracks SET track_id = ? WHERE set_id = ? AND track_id = ?',
+    );
+    for (const membership of setMemberships) {
+      if (alreadyInSet.get(membership.set_id, keepId)) continue;
+      moveMembership.run(keepId, membership.set_id, removeId);
+    }
+
     db.prepare(
       `UPDATE tracks
           SET title = ?, artist = ?, album = ?, genre = ?, release_year = ?,
-              bpm = ?, bpm_source = ?, cover_name = ?, uploader_name = ?,
-              download_count = ?, waveform = ?, fingerprint = ?,
-              fingerprint_source = ?
+              bpm = ?, bpm_source = ?, manual_bpm = ?, cover_name = ?,
+              uploader_name = ?, download_count = ?, waveform = ?,
+              fingerprint = ?, fingerprint_source = ?
         WHERE id = ?`,
     ).run(
       values.title,
@@ -183,6 +200,7 @@ export async function mergeTrackPair(db, config, idA, idB) {
       values.releaseYear,
       values.bpm,
       values.bpmSource,
+      values.manualBpm,
       values.coverName,
       values.uploaderName,
       values.downloadCount,

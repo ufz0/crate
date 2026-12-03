@@ -215,6 +215,41 @@
   });
 
   /* ---------------------------------------------------------------- */
+  /* BPM detection status                                              */
+  /* ---------------------------------------------------------------- */
+
+  var bpmStatus = document.querySelector('[data-bpm-status-url]');
+  if (bpmStatus) {
+    var bpmStatusUrl = bpmStatus.getAttribute('data-bpm-status-url');
+    var bpmAttempts = 0;
+
+    function pollBpmStatus() {
+      bpmAttempts += 1;
+      if (bpmAttempts > 120) return;
+      fetch(bpmStatusUrl, {
+        headers: { Accept: 'application/json' },
+        credentials: 'same-origin',
+      })
+        .then(function (response) {
+          if (!response.ok) throw new Error('status ' + response.status);
+          return response.json();
+        })
+        .then(function (payload) {
+          if (payload && payload.pending === 0) {
+            window.location.reload();
+            return;
+          }
+          window.setTimeout(pollBpmStatus, 2500);
+        })
+        .catch(function () {
+          window.setTimeout(pollBpmStatus, 5000);
+        });
+    }
+
+    window.setTimeout(pollBpmStatus, 1500);
+  }
+
+  /* ---------------------------------------------------------------- */
   /* Download confirmation                                             */
   /* ---------------------------------------------------------------- */
 
@@ -335,6 +370,29 @@
             note: 'This only hides the match; downloads and files stay untouched.',
             label: 'Hide match',
             danger: false,
+            enabled: true,
+          });
+        });
+      },
+    );
+
+    Array.prototype.forEach.call(
+      document.querySelectorAll('[data-delete-set]'),
+      function (form) {
+        var button = form.querySelector('button[type="submit"]');
+        if (!button) return;
+        button.addEventListener('click', function (event) {
+          event.preventDefault();
+          var name = form.getAttribute('data-set-name') || 'this set';
+          openConfirmDialog(form, {
+            title: 'Delete this set?',
+            text:
+              '"' +
+              name +
+              '" will be removed. The tracks and audio files stay in the library.',
+            note: 'Only the set and its track order are deleted.',
+            label: 'Delete set',
+            danger: true,
             enabled: true,
           });
         });

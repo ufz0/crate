@@ -1,0 +1,16 @@
+<dialog
+  class="confirm-dialog"
+  data-confirm-dialog
+  aria-labelledby="confirm-dialog-title"
+  aria-describedby="confirm-dialog-text"
+>
+  <form class="confirm-dialog-form" method="dialog">
+    <h2 id="confirm-dialog-title" data-confirm-dialog-title>Continue?</h2>
+    <p class="confirm-dialog-text" id="confirm-dialog-text" data-confirm-dialog-text></p>
+    <p class="confirm-dialog-note" data-confirm-dialog-note hidden></p>
+    <div class="confirm-dialog-actions">
+      <button class="button button--ghost" type="submit" value="cancel" autofocus>Cancel</button>
+      <button class="button button--primary" type="button" data-confirm-submit>Continue</button>
+    </div>
+  </form>
+</dialog>
