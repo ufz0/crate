@@ -279,6 +279,28 @@ select {
   }
 }
 
+.button.is-downloaded {
+  animation: download-glow 0.9s ease-out;
+}
+
+@keyframes download-glow {
+  0% {
+    box-shadow:
+      0 0 0 0 color-mix(in srgb, var(--accent) 42%, transparent),
+      0 0 14px color-mix(in srgb, var(--accent) 28%, transparent);
+  }
+  60% {
+    box-shadow:
+      0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent),
+      0 0 18px color-mix(in srgb, var(--accent) 18%, transparent);
+  }
+  100% {
+    box-shadow:
+      0 0 0 8px transparent,
+      0 0 0 transparent;
+  }
+}
+
 .icon-button {
   display: inline-flex;
   align-items: center;

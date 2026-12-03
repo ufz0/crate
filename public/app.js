@@ -215,6 +215,53 @@
   });
 
   /* ---------------------------------------------------------------- */
+  /* Download confirmation                                             */
+  /* ---------------------------------------------------------------- */
+
+  var downloadLinks = Array.prototype.slice.call(
+    document.querySelectorAll('[data-download]'),
+  );
+  var downloadStatus = document.querySelector('[data-download-status]');
+  var DOWNLOAD_CONFIRMATION = 'Saved';
+
+  downloadLinks.forEach(function (link) {
+    var label = link.querySelector('[data-download-label]');
+    if (!label) return;
+
+    var originalLabel = label.textContent;
+    var resetTimer = null;
+
+    link.addEventListener('click', function () {
+      if (label.textContent !== DOWNLOAD_CONFIRMATION) {
+        originalLabel = label.textContent;
+      }
+
+      // Restart the pulse when a download is clicked again mid-confirmation.
+      link.classList.remove('is-downloaded');
+      void link.offsetWidth;
+      link.classList.add('is-downloaded');
+      label.textContent = DOWNLOAD_CONFIRMATION;
+
+      if (downloadStatus && !link.closest('[aria-live]')) {
+        downloadStatus.textContent = '';
+        window.setTimeout(function () {
+          downloadStatus.textContent = DOWNLOAD_CONFIRMATION;
+        }, 50);
+      }
+
+      if (resetTimer) window.clearTimeout(resetTimer);
+      resetTimer = window.setTimeout(function () {
+        link.classList.remove('is-downloaded');
+        // The bulk label changes with the selection; leave newer text alone.
+        if (label.textContent === DOWNLOAD_CONFIRMATION) {
+          label.textContent = originalLabel;
+        }
+        resetTimer = null;
+      }, 1800);
+    });
+  });
+
+  /* ---------------------------------------------------------------- */
   /* Multi-select and batched download                                 */
   /* ---------------------------------------------------------------- */
 
@@ -223,6 +270,9 @@
     var bulkBar = document.querySelector('[data-bulk-bar]');
     var bulkCount = document.querySelector('[data-bulk-count]');
     var bulkDownload = document.querySelector('[data-bulk-download]');
+    var bulkDownloadLabel = bulkDownload
+      ? bulkDownload.querySelector('[data-download-label]')
+      : null;
     var bulkClear = document.querySelector('[data-bulk-clear]');
     var selectionHint = document.querySelector('[data-selection-hint]');
     var selectedTracks = new Set();
@@ -239,8 +289,10 @@
       if (bulkCount) bulkCount.textContent = String(ids.length);
       if (bulkDownload) {
         bulkDownload.href = '/tracks/bulk-download?ids=' + encodeURIComponent(ids.join(','));
-        bulkDownload.textContent =
+        var downloadLabel =
           ids.length === 1 ? 'Download 1 file' : 'Download ' + ids.length + ' files';
+        if (bulkDownloadLabel) bulkDownloadLabel.textContent = downloadLabel;
+        else bulkDownload.textContent = downloadLabel;
       }
       if (selectionHint) {
         selectionHint.textContent =
