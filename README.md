@@ -5,6 +5,8 @@ Crate is a small, self-hosted music library built for **downloading**, with a li
 ## What it does
 
 - A public library with search, sorting, pagination and download counts.
+- Download buttons confirm with a short "Saved" glow, and "Back to library" returns to the same page, sort, page size and search.
+- Every upload is scanned into a compact waveform and audio fingerprint. Strongly similar recordings are listed in a top banner and the `/similar` view.
 - Multi-file uploads with a live progress row for each file, up to 150 files and 1 GB per file by default.
 - Files larger than `UPLOAD_CHUNK_MB` (40 MB by default) are uploaded in chunks, keeping requests below Cloudflare/proxy body limits.
 - Shift-click selection to download selected tracks together as a ZIP.
@@ -109,7 +111,7 @@ The upload UI retries transient network failures and 5xx responses up to three t
 
 ## Local development
 
-Node.js 22 or newer is required (the container uses Node 24). BPM analysis also needs `ffmpeg` on the host PATH; the Docker image includes it.
+Node.js 22 or newer is required (the container uses Node 24). BPM and fingerprint analysis also need `ffmpeg` on the host PATH; the Docker image includes it.
 
 ```sh
 npm install
@@ -128,13 +130,14 @@ Run the integration suite (spins up the real HTTP app against a temporary data d
 npm test
 ```
 
-The tests cover anonymous upload, multi-file uploads, chunked uploads, per-file JSON results, CSRF, upload validation, metadata and cover extraction, audio BPM analysis, download integrity and attachment headers, preview byte-range streaming, ZIP batch downloads, search, pagination, duplicate detection, escaping and filename safety, the absence of account routes/tables, and database migrations.
+The tests cover anonymous upload, multi-file uploads, chunked uploads, per-file JSON results, CSRF, upload validation, metadata and cover extraction, audio BPM analysis, waveform/fingerprint similarity, download integrity and attachment headers, preview byte-range streaming, ZIP batch downloads, search, pagination, preserved library state, download feedback markup, duplicate detection, escaping and filename safety, the absence of account routes/tables, and database migrations.
 
 ## Routes
 
 | Route | Description |
 | --- | --- |
 | `GET /` | Library with search, sort and pagination. |
+| `GET /similar` | Tracks whose audio fingerprints are strongly similar. |
 | `GET /tracks/:id` | Track details, preview player and download button. |
 | `GET /tracks/:id/stream` | Inline audio preview with HTTP byte-range support. |
 | `GET /tracks/:id/download` | Original file as `Content-Disposition: attachment`. |
@@ -152,6 +155,7 @@ The tests cover anonymous upload, multi-file uploads, chunked uploads, per-file 
 - **better-sqlite3** in WAL mode for track metadata only.
 - **multer** writes uploads to a temporary directory, then the server validates the file signature, extracts tags with **music-metadata**, hashes the bytes for deduplication and moves the file into place. Batch uploads are processed one file at a time. Large files use `/upload/init` → `/upload/chunk` → `/upload/complete`, with an idempotent completion marker for safe retries.
 - **ffmpeg** decodes a bounded audio sample and **music-tempo** analyzes the beat grid to derive BPM without relying on tags; embedded BPM is only a fallback.
+- The same decode feeds a compact waveform and spectral fingerprint (`src/fingerprint.js`). Fingerprints are compared against existing tracks to maintain the `track_similarities` pairs behind the banner and `/similar` view; comparison uses the first 60 seconds and tolerates encoding, bitrate and volume changes.
 - **archiver** streams selected tracks as an uncompressed ZIP, with duplicate entry names disambiguated.
 - CSRF double-submit tokens on the upload form, HttpOnly + SameSite cookie, a strict Content-Security-Policy, `nosniff` and no inline scripts or styles.
 - Uploaded files are never executed; previews are streamed inline as audio MIME types with `X-Content-Type-Options: nosniff`, while downloads are forced through `Content-Disposition: attachment`.
@@ -182,6 +186,7 @@ Crate v2 migrates an existing v1 database automatically on startup:
 
 - No delete endpoint or moderation UI; remove files from the data volume.
 - BPM is analyzed from the first 90 seconds of audio. Tracks shorter than 10 seconds or undecodable files fall back to embedded BPM tags; untagged tracks show `—`.
+- Similarity uses the first 60 seconds and flags strongly similar recordings, not covers or remixes. Files under ~0.8 seconds are not fingerprinted. Full pair rebuilding is O(n²), but only runs after a backfill of old tracks; uploads update pairs incrementally.
 - Every file is public to stream and download; do not use this for private material.
 - Preview support depends on the browser's audio codecs. MP3 and WAV are widely supported; FLAC, OGG, M4A and WMA vary.
 - Upload size and disk space are bounded only by configuration and the host.

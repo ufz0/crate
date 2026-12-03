@@ -107,8 +107,10 @@ export function createApp(overrides = {}) {
   // rebuild pairs without delaying the server start.
   setImmediate(() => {
     (async () => {
-      await backfillMissingFingerprints(db, config);
-      await recomputeSimilarities(db);
+      const analyzed = await backfillMissingFingerprints(db, config);
+      // Uploads keep their own pairs up to date. A full pass is only needed
+      // when the backfill added fingerprints (for example after an upgrade).
+      if (analyzed > 0) await recomputeSimilarities(db);
     })().catch((error) => {
       console.warn('[crate] similarity backfill stopped:', error);
     });

@@ -104,8 +104,10 @@ export async function backfillMissingFingerprints(db, config) {
       .all();
   } catch (error) {
     console.warn('[crate] could not list tracks for fingerprint backfill:', error);
-    return;
+    return 0;
   }
+
+  let analyzed = 0;
 
   for (const track of tracks) {
     try {
@@ -132,8 +134,11 @@ export async function backfillMissingFingerprints(db, config) {
         analysis ? 'analyzed' : 'none',
         track.id,
       );
+      if (analysis) analyzed += 1;
     } catch (error) {
       console.warn(`[crate] fingerprint backfill failed for track ${track.id}:`, error);
     }
   }
+
+  return analyzed;
 }

@@ -69,7 +69,8 @@ function makeWav({ title, artist, album, year, frequency = 440, seconds = 1 } = 
   return Buffer.concat([riff, body]);
 }
 
-function makeBeatWav({ bpm = 120, seconds = 20, sampleRate = 44100 } = {}) {  const samples = new Float32Array(sampleRate * seconds);
+function makeBeatWav({ bpm = 120, seconds = 20, sampleRate = 44100 } = {}) {
+  const samples = new Float32Array(sampleRate * seconds);
   const interval = (60 / bpm) * sampleRate;
 
   for (let beat = 0; beat * interval < samples.length; beat += 1) {
