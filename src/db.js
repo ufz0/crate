@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3';
 
-const CURRENT_VERSION = 6;
+const CURRENT_VERSION = 7;
 
 const TRACK_COLUMNS = `(
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -13,6 +13,7 @@ const TRACK_COLUMNS = `(
     duration_sec   REAL,
     bpm            REAL,
     bpm_source     TEXT,
+    manual_bpm     REAL,
     waveform       TEXT,
     fingerprint    TEXT,
     fingerprint_source TEXT,
@@ -56,6 +57,26 @@ const IGNORED_SIMILARITIES_TABLE = `
   );
 `;
 
+const SETS_TABLE = `
+  CREATE TABLE IF NOT EXISTS sets (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name       TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS set_tracks (
+    set_id   INTEGER NOT NULL REFERENCES sets(id) ON DELETE CASCADE,
+    track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    added_at TEXT NOT NULL,
+    PRIMARY KEY (set_id, track_id)
+  );
+  CREATE INDEX IF NOT EXISTS set_tracks_set_position
+    ON set_tracks(set_id, position);
+  CREATE INDEX IF NOT EXISTS set_tracks_track
+    ON set_tracks(track_id);
+`;
+
 function tableExists(db, name) {
   return Boolean(
     db
@@ -80,6 +101,7 @@ function migrateFromAccounts(db) {
   const optionalColumns = [
     'bpm',
     'bpm_source',
+    'manual_bpm',
     'waveform',
     'fingerprint',
     'fingerprint_source',
@@ -177,13 +199,17 @@ function prepareSchema(db) {
 
   // v3 added BPM; v4 records whether it came from audio analysis; v5 adds the
   // waveform display data, the similarity fingerprint, and the pair table;
-  // v6 remembers pairs the visitor chose to hide from Similar.
+  // v6 remembers pairs the visitor chose to hide from Similar; v7 adds manual
+  // BPM overrides and the DJ set tables.
   const finalColumns = columnNames(db, 'tracks');
   if (!finalColumns.includes('bpm')) {
     db.exec('ALTER TABLE tracks ADD COLUMN bpm REAL');
   }
   if (!finalColumns.includes('bpm_source')) {
     db.exec('ALTER TABLE tracks ADD COLUMN bpm_source TEXT');
+  }
+  if (!finalColumns.includes('manual_bpm')) {
+    db.exec('ALTER TABLE tracks ADD COLUMN manual_bpm REAL');
   }
   if (!finalColumns.includes('waveform')) {
     db.exec('ALTER TABLE tracks ADD COLUMN waveform TEXT');
@@ -196,6 +222,7 @@ function prepareSchema(db) {
   }
   db.exec(SIMILARITIES_TABLE);
   db.exec(IGNORED_SIMILARITIES_TABLE);
+  db.exec(SETS_TABLE);
   db.pragma(`user_version = ${CURRENT_VERSION}`);
 }
 

@@ -3,8 +3,7 @@ import path from 'node:path';
 import express from 'express';
 import { loadConfig, prepareStorage } from './config.js';
 import { openDatabase } from './db.js';
-import { analyzeBpm } from './bpm.js';
-import { readAudioMetadata } from './audio.js';
+import { backfillMissingBpm } from './bpm.js';
 import { backfillMissingFingerprints, recomputeSimilarities } from './similarity.js';
 import { createTracksRouter } from './routes/tracks.js';
 import { ensureCsrfCookie, parseCookies } from './security.js';
@@ -54,39 +53,6 @@ function removeStaleTempFiles(root) {
   clean(root);
 }
 
-async function backfillMissingBpm(db, config) {
-  let tracks;
-  try {
-    tracks = db
-      .prepare('SELECT id, stored_name FROM tracks WHERE bpm_source IS NULL')
-      .all();
-  } catch (error) {
-    console.warn('[crate] could not list tracks for BPM backfill:', error);
-    return;
-  }
-
-  for (const track of tracks) {
-    try {
-      const filePath = path.join(config.uploadsDir, track.stored_name);
-      if (path.dirname(filePath) !== config.uploadsDir) continue;
-      // Leave tracks whose file is gone untouched, so a restored file is still
-      // analyzed on a later start instead of being locked to "none".
-      if (!fs.existsSync(filePath)) continue;
-      const metadata = await readAudioMetadata(filePath);
-      const analyzedBpm = await analyzeBpm(filePath, metadata.duration);
-      const bpm = analyzedBpm ?? metadata.bpm ?? null;
-      const source = analyzedBpm != null ? 'analyzed' : metadata.bpm != null ? 'tag' : 'none';
-      db.prepare(
-        'UPDATE tracks SET bpm = ?, bpm_source = ? WHERE id = ? AND bpm_source IS NULL',
-      ).run(bpm, source, track.id);
-    } catch (error) {
-      // Tag and BPM helpers resolve instead of throwing for unreadable files,
-      // so a failure here is unexpected (usually the database) and worth a log.
-      console.warn(`[crate] BPM backfill failed for track ${track.id}:`, error);
-    }
-  }
-}
-
 export function createApp(overrides = {}) {
   const config = loadConfig(overrides);
   prepareStorage(config);
@@ -102,7 +68,7 @@ export function createApp(overrides = {}) {
 
   const db = openDatabase(config);
 
-  // Existing tracks predate BPM extraction; read their tags in the background.
+  // Read embedded BPM first and analyze missing values in the background.
   backfillMissingBpm(db, config).catch((error) => {
     console.warn('[crate] BPM backfill stopped:', error);
   });

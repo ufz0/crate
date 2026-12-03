@@ -1,0 +1,211 @@
+<%- include('partials/head', { title: set.name, bodyClass: '' }) %>
+
+<%
+  const formatBpm = (value) => {
+    if (value == null) return null;
+    const number = Number(value);
+    return Number.isInteger(number) ? String(number) : number.toFixed(1);
+  };
+  const bpmLabel = (track) => formatBpm(track.effectiveBpm)
+    ?? (track.bpm_source === null ? 'Detecting…' : '—');
+  const bpmSource = (track) => {
+    if (track.manual_bpm != null) return 'manual';
+    if (track.bpm_source === 'analyzed') return 'detected';
+    if (track.bpm_source === 'tag') return 'tag';
+    if (track.bpm_source === null) return 'Detecting…';
+    return 'unknown';
+  };
+  const pageLink = (number) => {
+    const params = new URLSearchParams();
+    if (libraryQuery) params.set('q', libraryQuery);
+    if (number > 1) params.set('page', String(number));
+    const search = params.toString();
+    return `/sets/${set.id}${search ? '?' + search : ''}`;
+  };
+%>
+
+<a class="back-link" href="/sets">
+  <%- include('partials/icons', { name: 'back' }) %>
+  All sets
+</a>
+
+<%- include('partials/notice') %>
+
+<section class="page-head">
+  <div class="page-head-copy">
+    <h1 class="page-title"><%= set.name %></h1>
+    <p class="set-meta">
+      <%= formatNumber(items.length) %> <%= items.length === 1 ? 'track' : 'tracks' %>
+      · <%= formatBytes(totalBytes) %>
+      · updated <%= formatDate(set.updated_at) %>
+    </p>
+    <form class="set-rename" method="post" action="/sets/<%= set.id %>/rename">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <label class="visually-hidden" for="set-name">Set name</label>
+      <input class="input" id="set-name" name="name" maxlength="120" value="<%= set.name %>" required>
+      <button class="button button--ghost button--sm" type="submit">Rename</button>
+    </form>
+  </div>
+  <div class="page-actions">
+    <% if (items.length > 0) { %>
+      <a class="button button--primary button--lg" href="/sets/<%= set.id %>/download" data-download>
+        <span data-download-icon><%- include('partials/icons', { name: 'download' }) %></span>
+        <span data-download-check hidden><%- include('partials/icons', { name: 'check' }) %></span>
+        <span data-download-label>Download set</span>
+        <span class="button-note"><%= formatBytes(totalBytes) %></span>
+      </a>
+    <% } %>
+    <form method="post" action="/sets/<%= set.id %>/delete" data-delete-set data-set-name="<%= set.name %>">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <input type="hidden" name="confirm" value="">
+      <button class="button button--ghost" type="submit">Delete set</button>
+    </form>
+  </div>
+</section>
+
+<% if (pendingBpm > 0) { %>
+  <p class="bpm-status" data-bpm-status-url="/sets/<%= set.id %>/status">
+    <span class="bpm-status-dot" aria-hidden="true"></span>
+    Detecting BPM…
+  </p>
+<% } %>
+
+<section class="set-panel">
+  <div class="set-section-head">
+    <h2>Tracks</h2>
+    <span class="set-section-meta">Sorted by BPM</span>
+  </div>
+
+  <% if (items.length === 0) { %>
+    <div class="set-empty">
+      <p class="muted">No tracks yet. Add some from the library below.</p>
+    </div>
+  <% } else { %>
+    <div class="set-track-head" aria-hidden="true">
+      <span>#</span>
+      <span>Track</span>
+      <span>BPM</span>
+      <span></span>
+    </div>
+    <ol class="set-track-list">
+      <% for (const item of items) { %>
+        <li class="set-track-row">
+          <span class="set-position"><%= item.order %></span>
+          <div class="set-track-main">
+            <a class="track-title" href="/tracks/<%= item.id %>"><%= item.title %></a>
+            <span class="track-artist"><%= item.artist %></span>
+          </div>
+          <div class="set-bpm-cell">
+            <form class="bpm-form" method="post" action="/sets/<%= set.id %>/bpm">
+              <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+              <input type="hidden" name="track_id" value="<%= item.id %>">
+              <label class="visually-hidden" for="bpm-<%= item.id %>">BPM for <%= item.title %></label>
+              <input
+                class="input bpm-input"
+                id="bpm-<%= item.id %>"
+                type="number"
+                name="bpm"
+                min="20"
+                max="300"
+                step="0.1"
+                value="<%= item.effectiveBpm ?? '' %>"
+                placeholder="—"
+              >
+              <button class="button button--secondary button--sm" type="submit">Save</button>
+            </form>
+            <span class="bpm-source"><%= bpmSource(item) %></span>
+          </div>
+          <div class="set-row-actions">
+            <% if (item.duration_sec) { %>
+              <span class="set-duration"><%= formatDuration(item.duration_sec) %></span>
+            <% } %>
+            <form method="post" action="/sets/<%= set.id %>/remove">
+              <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+              <input type="hidden" name="track_id" value="<%= item.id %>">
+              <input type="hidden" name="q" value="<%= libraryQuery %>">
+              <input type="hidden" name="page" value="<%= libraryPage %>">
+              <button
+                class="button button--ghost button--sm"
+                type="submit"
+                aria-label="Remove <%= item.title %> from this set"
+              >Remove</button>
+            </form>
+          </div>
+        </li>
+      <% } %>
+    </ol>
+  <% } %>
+</section>
+
+<section class="set-panel set-add">
+  <div class="set-section-head">
+    <h2>Add tracks</h2>
+    <span class="set-section-meta"><%= formatNumber(libraryTotal) %> in library</span>
+  </div>
+
+  <form class="library-tools" method="get" action="/sets/<%= set.id %>" role="search">
+    <div class="search-field">
+      <%- include('partials/icons', { name: 'search' }) %>
+      <label class="visually-hidden" for="q">Search the library</label>
+      <input class="input" id="q" type="search" name="q" value="<%= libraryQuery %>" placeholder="Search titles, artists, albums" autocomplete="off">
+    </div>
+    <button class="button button--secondary" type="submit">Search</button>
+    <% if (libraryQuery) { %>
+      <a class="button button--ghost" href="/sets/<%= set.id %>">Clear</a>
+    <% } %>
+  </form>
+
+  <% if (libraryQuery) { %>
+    <p class="results-line"><%= formatNumber(libraryTotal) %> <%= libraryTotal === 1 ? 'file matches' : 'files match' %> “<%= libraryQuery %>”</p>
+  <% } %>
+
+  <% if (library.tracks.length === 0) { %>
+    <div class="set-empty">
+      <p class="muted">No files match that search.</p>
+    </div>
+  <% } else { %>
+    <ul class="set-library-list">
+      <% for (const track of library.tracks) { %>
+        <li class="set-library-row">
+          <div class="set-library-main">
+            <span class="track-title"><%= track.title %></span>
+            <span class="track-artist"><%= track.artist %></span>
+          </div>
+          <span class="set-library-bpm"><%= bpmLabel(track) %></span>
+          <div class="set-library-action">
+            <% if (track.inSet) { %>
+              <span class="set-added">Added</span>
+            <% } else { %>
+              <form method="post" action="/sets/<%= set.id %>/tracks">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                <input type="hidden" name="track_id" value="<%= track.id %>">
+                <input type="hidden" name="q" value="<%= libraryQuery %>">
+                <input type="hidden" name="page" value="<%= libraryPage %>">
+                <button class="button button--secondary button--sm" type="submit">Add</button>
+              </form>
+            <% } %>
+          </div>
+        </li>
+      <% } %>
+    </ul>
+
+    <% if (libraryTotalPages > 1) { %>
+      <nav class="pagination" aria-label="Library pages">
+        <% if (libraryPage > 1) { %>
+          <a class="button button--secondary button--sm" href="<%= pageLink(libraryPage - 1) %>">Previous</a>
+        <% } else { %>
+          <span></span>
+        <% } %>
+        <span class="pagination-status">Page <%= libraryPage %> of <%= libraryTotalPages %></span>
+        <% if (libraryPage < libraryTotalPages) { %>
+          <a class="button button--secondary button--sm" href="<%= pageLink(libraryPage + 1) %>">Next</a>
+        <% } else { %>
+          <span></span>
+        <% } %>
+      </nav>
+    <% } %>
+  <% } %>
+</section>
+
+<%- include('partials/confirm-dialog') %>
+<%- include('partials/foot') %>

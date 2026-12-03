@@ -18,9 +18,10 @@ import {
   safeDownloadName,
   SUPPORTED_EXTENSIONS,
 } from '../audio.js';
-import { analyzeBpm } from '../bpm.js';
+import { normalizeBpm, queueBpmDetection } from '../bpm.js';
 import { analyzeFingerprint } from '../fingerprint.js';
 import { exactMergePlan, mergeExactMatches, mergeTrackPair } from '../merge.js';
+import { setFolderName, setTrackFileName, setZipName } from '../sets.js';
 import { ignoreSimilarityPair, updateSimilaritiesForTrack } from '../similarity.js';
 import { HttpError, notFound } from '../errors.js';
 import { cleanText, isValidCsrf } from '../security.js';
@@ -46,6 +47,8 @@ const PAGE_SIZE_OPTIONS = [10, 20, 50, 100, 150, 300, 500];
 // Bound the ZIP response and the IN (...) placeholders. Requests above it are
 // rejected instead of silently dropping part of the selection.
 const MAX_BULK_DOWNLOAD_TRACKS = 200;
+const MAX_SET_NAME_LENGTH = 120;
+const SET_LIBRARY_PAGE_SIZE = 50;
 
 const CHUNK_ID_RE = /^[a-f0-9-]{36}$/;
 
@@ -144,6 +147,43 @@ function uploadFailure(message, status = 400) {
   const error = new Error(message);
   error.status = status;
   return error;
+}
+
+function requireCsrf(req) {
+  if (!isValidCsrf(req)) {
+    throw new HttpError(403, 'Your security token was missing or expired.', {
+      title: 'Request expired',
+      hint: 'Go back, reload the page and try again.',
+    });
+  }
+}
+
+/** Blank clears a manual override; otherwise accept 20–300 BPM. */
+function parseManualBpm(raw) {
+  const value = String(raw ?? '').trim();
+  if (value === '') return null;
+  if (!/^\d{1,3}(?:[.,]\d{1,2})?$/.test(value)) {
+    throw new HttpError(400, 'Enter a BPM between 20 and 300.', {
+      title: 'Invalid BPM',
+    });
+  }
+  const bpm = Math.round(Number(value.replace(',', '.')) * 10) / 10;
+  if (!Number.isFinite(bpm) || bpm < 20 || bpm > 300) {
+    throw new HttpError(400, 'Enter a BPM between 20 and 300.', {
+      title: 'Invalid BPM',
+    });
+  }
+  return bpm;
+}
+
+function setRedirectPath(setId, values = {}) {
+  const params = new URLSearchParams();
+  const query = cleanText(values.q, 100);
+  if (query) params.set('q', query);
+  const page = parsePage(values.page);
+  if (page > 1) params.set('page', String(page));
+  const search = params.toString();
+  return `/sets/${setId}${search ? `?${search}` : ''}`;
 }
 
 async function removeTempFiles(files) {
@@ -251,6 +291,310 @@ export function createTracksRouter({ db, config }) {
       pageSizeOptions,
       library,
       bulkDownloadLimit: MAX_BULK_DOWNLOAD_TRACKS,
+    });
+  });
+
+  /* ---------------------------------------------------------------- */
+  /* Sets                                                              */
+  /* ---------------------------------------------------------------- */
+
+  const selectSet = db.prepare('SELECT * FROM sets WHERE id = ?');
+  const setTrackQuery = `
+    SELECT t.id, t.title, t.artist, t.album, t.genre, t.duration_sec,
+           t.bpm, t.bpm_source, t.manual_bpm, t.original_name, t.stored_name,
+           t.mime_type, t.size_bytes, t.cover_name, st.position AS added_position
+      FROM set_tracks st
+      JOIN tracks t ON t.id = st.track_id
+     WHERE st.set_id = ?
+     ORDER BY (COALESCE(t.manual_bpm, t.bpm) IS NULL) ASC,
+              COALESCE(t.manual_bpm, t.bpm) ASC,
+              st.position ASC,
+              t.id ASC`;
+
+  function setTracks(setId) {
+    return db
+      .prepare(setTrackQuery)
+      .all(setId)
+      .map((track, index) => ({
+        ...track,
+        order: index + 1,
+        effectiveBpm: track.manual_bpm ?? track.bpm,
+      }));
+  }
+
+  function pendingSetBpmCount(setId) {
+    return db
+      .prepare(
+        `SELECT COUNT(*) AS count
+           FROM set_tracks st
+           JOIN tracks t ON t.id = st.track_id
+          WHERE st.set_id = ?
+            AND t.manual_bpm IS NULL
+            AND t.bpm_source IS NULL`,
+      )
+      .get(setId).count;
+  }
+
+  function setLibraryPage(setId, rawQuery, rawPage) {
+    const query = cleanText(rawQuery, 100);
+    const pageSize = SET_LIBRARY_PAGE_SIZE;
+    const where = query
+      ? `WHERE instr(lower(t.title), lower(?)) > 0
+            OR instr(lower(t.artist), lower(?)) > 0
+            OR instr(lower(COALESCE(t.album, '')), lower(?)) > 0`
+      : '';
+    const filterArgs = query ? [query, query, query] : [];
+    const total = db
+      .prepare(`SELECT COUNT(*) AS count FROM tracks t ${where}`)
+      .get(...filterArgs).count;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const page = Math.min(parsePage(rawPage), totalPages);
+    const offset = (page - 1) * pageSize;
+    const rows = db
+      .prepare(
+        `SELECT t.id, t.title, t.artist, t.album, t.bpm, t.bpm_source,
+                t.manual_bpm, t.original_name, t.size_bytes
+           FROM tracks t
+         ${where}
+         ORDER BY t.created_at DESC, t.id DESC
+         LIMIT ? OFFSET ?`,
+      )
+      .all(...filterArgs, pageSize, offset);
+    const memberIds = new Set(
+      db
+        .prepare('SELECT track_id FROM set_tracks WHERE set_id = ?')
+        .all(setId)
+        .map((row) => row.track_id),
+    );
+
+    return {
+      tracks: rows.map((track) => ({
+        ...track,
+        inSet: memberIds.has(track.id),
+        effectiveBpm: track.manual_bpm ?? track.bpm,
+      })),
+      query,
+      page,
+      total,
+      totalPages,
+      pageSize,
+    };
+  }
+
+  router.get('/sets', (_req, res) => {
+    const sets = db
+      .prepare(
+        `SELECT s.id, s.name, s.created_at, s.updated_at,
+                COUNT(st.track_id) AS track_count,
+                COALESCE(SUM(t.size_bytes), 0) AS total_bytes
+           FROM sets s
+           LEFT JOIN set_tracks st ON st.set_id = s.id
+           LEFT JOIN tracks t ON t.id = st.track_id
+          GROUP BY s.id
+          ORDER BY s.updated_at DESC, s.id DESC`,
+      )
+      .all();
+
+    res.render('sets', {
+      title: 'Sets',
+      sets,
+    });
+  });
+
+  router.post('/sets', (req, res) => {
+    requireCsrf(req);
+    const name = cleanText(req.body?.name, MAX_SET_NAME_LENGTH);
+    if (!name) {
+      throw new HttpError(400, 'Give the set a name.', { title: 'Name required' });
+    }
+    const now = new Date().toISOString();
+    const result = db
+      .prepare('INSERT INTO sets (name, created_at, updated_at) VALUES (?, ?, ?)')
+      .run(name, now, now);
+    return res.redirect(`/sets/${Number(result.lastInsertRowid)}`);
+  });
+
+  router.get('/sets/:id', (req, res, next) => {
+    const setId = parseId(req.params.id);
+    if (!setId) return next(notFound('That set does not exist.'));
+    const set = selectSet.get(setId);
+    if (!set) return next(notFound('That set does not exist.'));
+
+    const items = setTracks(setId);
+    const library = setLibraryPage(setId, req.query.q, req.query.page);
+    return res.render('set', {
+      title: set.name,
+      set,
+      items,
+      totalBytes: items.reduce((total, track) => total + track.size_bytes, 0),
+      pendingBpm: pendingSetBpmCount(setId),
+      library,
+      libraryQuery: library.query,
+      libraryPage: library.page,
+      libraryTotal: library.total,
+      libraryTotalPages: library.totalPages,
+    });
+  });
+
+  router.post('/sets/:id/rename', (req, res, next) => {
+    requireCsrf(req);
+    const setId = parseId(req.params.id);
+    if (!setId) return next(notFound('That set does not exist.'));
+    if (!selectSet.get(setId)) return next(notFound('That set does not exist.'));
+
+    const name = cleanText(req.body?.name, MAX_SET_NAME_LENGTH);
+    if (!name) {
+      throw new HttpError(400, 'Give the set a name.', { title: 'Name required' });
+    }
+    db.prepare('UPDATE sets SET name = ?, updated_at = ? WHERE id = ?').run(
+      name,
+      new Date().toISOString(),
+      setId,
+    );
+    return res.redirect(`/sets/${setId}`);
+  });
+
+  router.post('/sets/:id/tracks', (req, res, next) => {
+    requireCsrf(req);
+    const setId = parseId(req.params.id);
+    const trackId = parseId(req.body?.track_id);
+    if (!setId) return next(notFound('That set does not exist.'));
+    if (!selectSet.get(setId)) return next(notFound('That set does not exist.'));
+    if (!trackId) return next(notFound('That track does not exist.'));
+
+    const track = db
+      .prepare('SELECT id, bpm_source, manual_bpm FROM tracks WHERE id = ?')
+      .get(trackId);
+    if (!track) return next(notFound('That track does not exist.'));
+
+    const now = new Date().toISOString();
+    db.transaction(() => {
+      const nextPosition = db
+        .prepare(
+          'SELECT COALESCE(MAX(position), 0) + 1 AS next FROM set_tracks WHERE set_id = ?',
+        )
+        .get(setId).next;
+      const result = db
+        .prepare(
+          `INSERT OR IGNORE INTO set_tracks (set_id, track_id, position, added_at)
+           VALUES (?, ?, ?, ?)`,
+        )
+        .run(setId, trackId, nextPosition, now);
+      if (result.changes > 0) {
+        db.prepare('UPDATE sets SET updated_at = ? WHERE id = ?').run(now, setId);
+      }
+    })();
+
+    if (track.manual_bpm == null && track.bpm_source == null) {
+      queueBpmDetection(db, config, trackId);
+    }
+    return res.redirect(setRedirectPath(setId, req.body));
+  });
+
+  router.post('/sets/:id/remove', (req, res, next) => {
+    requireCsrf(req);
+    const setId = parseId(req.params.id);
+    const trackId = parseId(req.body?.track_id);
+    if (!setId) return next(notFound('That set does not exist.'));
+    if (!selectSet.get(setId)) return next(notFound('That set does not exist.'));
+
+    const result = db
+      .prepare('DELETE FROM set_tracks WHERE set_id = ? AND track_id = ?')
+      .run(setId, trackId ?? -1);
+    if (result.changes > 0) {
+      db.prepare('UPDATE sets SET updated_at = ? WHERE id = ?').run(
+        new Date().toISOString(),
+        setId,
+      );
+    }
+    return res.redirect(setRedirectPath(setId, req.body));
+  });
+
+  router.post('/sets/:id/bpm', (req, res, next) => {
+    requireCsrf(req);
+    const setId = parseId(req.params.id);
+    const trackId = parseId(req.body?.track_id);
+    if (!setId) return next(notFound('That set does not exist.'));
+    if (!selectSet.get(setId)) return next(notFound('That set does not exist.'));
+
+    const member = db
+      .prepare('SELECT 1 AS found FROM set_tracks WHERE set_id = ? AND track_id = ?')
+      .get(setId, trackId ?? -1);
+    if (!member) return next(notFound('That track is not in this set.'));
+
+    const manualBpm = parseManualBpm(req.body?.bpm);
+    const now = new Date().toISOString();
+    db.transaction(() => {
+      db.prepare('UPDATE tracks SET manual_bpm = ? WHERE id = ?').run(manualBpm, trackId);
+      db.prepare('UPDATE sets SET updated_at = ? WHERE id = ?').run(now, setId);
+    })();
+
+    if (manualBpm == null) {
+      const track = db
+        .prepare('SELECT bpm_source FROM tracks WHERE id = ?')
+        .get(trackId);
+      if (track?.bpm_source == null) queueBpmDetection(db, config, trackId);
+    }
+    return res.redirect(`/sets/${setId}`);
+  });
+
+  router.post('/sets/:id/delete', (req, res, next) => {
+    requireCsrf(req);
+    if (req.body?.confirm !== 'yes') {
+      throw new HttpError(400, 'Confirm this action before continuing.', {
+        title: 'Action not confirmed',
+      });
+    }
+    const setId = parseId(req.params.id);
+    if (!setId) return next(notFound('That set does not exist.'));
+    if (!selectSet.get(setId)) return next(notFound('That set does not exist.'));
+    db.prepare('DELETE FROM sets WHERE id = ?').run(setId);
+    return res.redirect('/sets');
+  });
+
+  router.get('/sets/:id/status', (req, res, next) => {
+    const setId = parseId(req.params.id);
+    if (!setId) return next(notFound('That set does not exist.'));
+    if (!selectSet.get(setId)) return next(notFound('That set does not exist.'));
+    return res.json({ ok: true, pending: pendingSetBpmCount(setId) });
+  });
+
+  router.get('/sets/:id/download', (req, res, next) => {
+    const setId = parseId(req.params.id);
+    if (!setId) return next(notFound('That set does not exist.'));
+    const set = selectSet.get(setId);
+    if (!set) return next(notFound('That set does not exist.'));
+
+    const folder = setFolderName(set.name);
+    const entries = [];
+    const trackIds = [];
+    for (const track of setTracks(setId)) {
+      const filePath = path.join(config.uploadsDir, track.stored_name);
+      if (path.dirname(filePath) !== config.uploadsDir || !fs.existsSync(filePath)) {
+        continue;
+      }
+      entries.push({
+        path: filePath,
+        name: `${folder}/${setTrackFileName(
+          entries.length + 1,
+          track.effectiveBpm,
+          track.artist,
+          track.title,
+          track.original_name,
+          track.stored_name,
+        )}`,
+      });
+      trackIds.push(track.id);
+    }
+
+    if (entries.length === 0) {
+      return next(notFound('None of the files in this set are available.'));
+    }
+
+    return streamZip(req, res, next, {
+      entries,
+      archiveName: setZipName(set.name),
+      trackIds,
     });
   });
 
@@ -541,13 +885,14 @@ export function createTracksRouter({ db, config }) {
       const genre = (useOverrides ? cleanText(fields.genre, 120) : '') || metadata.genre || null;
       const uploaderName = cleanText(fields.uploader_name, 60) || null;
 
-      const [analyzedBpm, fingerprintAnalysis] = await Promise.all([
-        analyzeBpm(tempPath, metadata.duration),
-        analyzeFingerprint(tempPath, metadata.duration).catch(() => null),
-      ]);
-      const bpm = analyzedBpm ?? metadata.bpm ?? null;
-      const bpmSource =
-        analyzedBpm != null ? 'analyzed' : metadata.bpm != null ? 'tag' : 'none';
+      const fingerprintAnalysis = await analyzeFingerprint(tempPath, metadata.duration).catch(
+        () => null,
+      );
+      const taggedBpm = normalizeBpm(metadata.bpm);
+      const bpm = taggedBpm;
+      const tooShortForAnalysis =
+        Number.isFinite(metadata.duration) && metadata.duration > 0 && metadata.duration < 10;
+      const bpmSource = taggedBpm != null ? 'tag' : tooShortForAnalysis ? 'none' : null;
       const waveform = fingerprintAnalysis
         ? JSON.stringify(fingerprintAnalysis.waveform)
         : null;
@@ -611,6 +956,8 @@ export function createTracksRouter({ db, config }) {
           console.warn(`[crate] similarity check failed for track ${trackId}:`, error);
         }
       }
+
+      if (bpmSource == null) queueBpmDetection(db, config, trackId);
 
       return { duplicate: false, trackId, title, artist, url: `/tracks/${trackId}` };
     } catch (error) {
@@ -1009,7 +1356,7 @@ export function createTracksRouter({ db, config }) {
     });
   }
 
-  function streamTracksZip(req, res, next, tracks, archiveName) {
+  function streamZip(req, res, next, { entries, archiveName, trackIds }) {
     const headers = {
       'Content-Type': 'application/zip',
       'Content-Disposition': contentDisposition(archiveName),
@@ -1022,10 +1369,12 @@ export function createTracksRouter({ db, config }) {
       return res.status(200).set(headers).end();
     }
 
-    const updatePlaceholders = tracks.map(() => '?').join(', ');
-    db.prepare(
-      `UPDATE tracks SET download_count = download_count + 1 WHERE id IN (${updatePlaceholders})`,
-    ).run(...tracks.map((track) => track.id));
+    if (trackIds.length > 0) {
+      const updatePlaceholders = trackIds.map(() => '?').join(', ');
+      db.prepare(
+        `UPDATE tracks SET download_count = download_count + 1 WHERE id IN (${updatePlaceholders})`,
+      ).run(...trackIds);
+    }
 
     const archive = new ZipArchive({ store: true });
     res.status(200).set(headers);
@@ -1044,13 +1393,32 @@ export function createTracksRouter({ db, config }) {
     archive.on('error', failArchive);
     archive.pipe(res);
 
-    const usedNames = new Set();
-    for (const track of tracks) {
-      archive.file(path.join(config.uploadsDir, track.stored_name), {
-        name: uniqueArchiveName(track.original_name, usedNames),
-      });
+    for (const entry of entries) {
+      let stats;
+      try {
+        // Passing stats skips archiver's asynchronous stat queue, which would
+        // otherwise append entries in completion order instead of playlist
+        // order. BPM order must survive into the ZIP.
+        stats = fs.statSync(entry.path);
+      } catch {
+        continue;
+      }
+      archive.file(entry.path, { name: entry.name, stats });
     }
     return Promise.resolve(archive.finalize()).catch(failArchive);
+  }
+
+  function streamTracksZip(req, res, next, tracks, archiveName) {
+    const usedNames = new Set();
+    const entries = tracks.map((track) => ({
+      path: path.join(config.uploadsDir, track.stored_name),
+      name: uniqueArchiveName(track.original_name, usedNames),
+    }));
+    return streamZip(req, res, next, {
+      entries,
+      archiveName,
+      trackIds: tracks.map((track) => track.id),
+    });
   }
 
   router.get('/tracks/bulk-download', (req, res, next) => {
@@ -1116,6 +1484,44 @@ export function createTracksRouter({ db, config }) {
   /* ---------------------------------------------------------------- */
   /* Track pages                                                      */
   /* ---------------------------------------------------------------- */
+
+  router.post('/tracks/:id/bpm', (req, res, next) => {
+    requireCsrf(req);
+    const id = parseId(req.params.id);
+    if (!id) return next(notFound('That track does not exist.'));
+    const track = db
+      .prepare('SELECT id, bpm_source FROM tracks WHERE id = ?')
+      .get(id);
+    if (!track) return next(notFound('That track does not exist.'));
+
+    const manualBpm = parseManualBpm(req.body?.bpm);
+    const now = new Date().toISOString();
+    db.transaction(() => {
+      db.prepare('UPDATE tracks SET manual_bpm = ? WHERE id = ?').run(manualBpm, id);
+      db.prepare(
+        `UPDATE sets SET updated_at = ?
+          WHERE id IN (SELECT set_id FROM set_tracks WHERE track_id = ?)`,
+      ).run(now, id);
+    })();
+
+    if (manualBpm == null && track.bpm_source == null) {
+      queueBpmDetection(db, config, id);
+    }
+    return res.redirect(`/tracks/${id}`);
+  });
+
+  router.get('/tracks/:id/bpm-status', (req, res, next) => {
+    const id = parseId(req.params.id);
+    if (!id) return next(notFound('That track does not exist.'));
+    const track = db
+      .prepare('SELECT manual_bpm, bpm_source FROM tracks WHERE id = ?')
+      .get(id);
+    if (!track) return next(notFound('That track does not exist.'));
+    return res.json({
+      ok: true,
+      pending: track.manual_bpm == null && track.bpm_source == null ? 1 : 0,
+    });
+  });
 
   router.get('/tracks/:id', (req, res, next) => {
     const id = parseId(req.params.id);

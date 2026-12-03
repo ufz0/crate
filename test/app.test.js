@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -109,8 +110,7 @@ function makeBeatWav({ bpm = 120, seconds = 20, sampleRate = 44100 } = {}) {
   return buffer;
 }
 
-function makePatternWav({ seconds = 8, sampleRate = 22050 } = {}) {
-  const samples = new Float32Array(sampleRate * seconds);
+function makePatternWav({ seconds = 8, sampleRate = 22050 } = {}) {  const samples = new Float32Array(sampleRate * seconds);
   const notes = [261.63, 329.63, 392, 523.25, 440, 349.23];
 
   for (let i = 0; i < samples.length; i += 1) {
@@ -148,6 +148,15 @@ function makePatternWav({ seconds = 8, sampleRate = 22050 } = {}) {
     buffer.writeInt16LE(value, 44 + i * 2);
   }
   return buffer;
+}
+
+async function waitFor(check, { timeout = 15_000, interval = 50, label = 'condition' } = {}) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    if (await check()) return;
+    await new Promise((resolve) => setTimeout(resolve, interval));
+  }
+  throw new Error(`Timed out waiting for ${label}`);
 }
 
 function extractCsrf(html) {
@@ -327,6 +336,55 @@ let tempDir;
 let visitor;
 const tracks = {};
 
+function insertTrackFixture({
+  title,
+  artist,
+  bpm = null,
+  bpmSource = null,
+  manualBpm = null,
+  originalName = `${title}.wav`,
+  buffer = makeWav({ title, artist }),
+}) {
+  const storedName = `set-fixture-${crypto.randomUUID()}.wav`;
+  fs.writeFileSync(path.join(bundle.config.uploadsDir, storedName), buffer);
+  const sha256 = crypto.randomUUID().replaceAll('-', '').padEnd(64, '0').slice(0, 64);
+  const result = bundle.db
+    .prepare(
+      `INSERT INTO tracks
+         (title, artist, bpm, bpm_source, manual_bpm, original_name, stored_name,
+          mime_type, size_bytes, sha256, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      title,
+      artist,
+      bpm,
+      bpmSource,
+      manualBpm,
+      originalName,
+      storedName,
+      'audio/wav',
+      buffer.length,
+      sha256,
+      new Date().toISOString(),
+    );
+  return { id: Number(result.lastInsertRowid), storedName, buffer };
+}
+
+async function createSet(name, csrf) {
+  const response = await visitor.postForm('/sets', { _csrf: csrf, name });
+  assert.equal(response.status, 302, await response.text());
+  return Number(response.headers.get('location').split('/').pop());
+}
+
+async function addTrackToSet(setId, trackId, csrf) {
+  const response = await visitor.postForm(`/sets/${setId}/tracks`, {
+    _csrf: csrf,
+    track_id: String(trackId),
+  });
+  assert.equal(response.status, 302, await response.text());
+}
+
 before(async () => {
   tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'crate-test-'));
   bundle = createApp({
@@ -475,7 +533,7 @@ test('tagged audio is stored with a display name and downloadable as an attachme
   assert.match(trackPage.html, /Fixture Album/);
   assert.match(trackPage.html, /2024/);
   assert.match(trackPage.html, /Jazz/);
-  assert.match(trackPage.html, /<dt>BPM<\/dt><dd>—<\/dd>/);
+  assert.match(trackPage.html, /<span class="bpm-value">\s*—\s*<\/span>/);
   assert.match(trackPage.html, /Shared by Alice/);
   assert.doesNotMatch(trackPage.html, /Uploaded by<\/dt/);
   assert.match(trackPage.html, /<dt>Added<\/dt><dd><time[^>]*data-unix-timestamp="\d+"/);
@@ -608,7 +666,7 @@ test('embedded cover art is extracted and served', async () => {
   assert.match(page.html, /Ambient/);
   assert.match(page.html, /2025/);
   assert.match(page.html, /audio\/mpeg/);
-  assert.match(page.html, /<dt>BPM<\/dt><dd>124<\/dd>/);
+  assert.match(page.html, /<span class="bpm-value">\s*124\s*<\/span>/);
   assert.match(page.html, /<img class="cover cover--lg"/);
   assert.match(page.html, /Shared by Bob/);
 
@@ -1198,8 +1256,18 @@ test('merging a pair keeps the older track and absorbs the duplicate', async () 
     .get(removeId).download_count;
 
   bundle.db
-    .prepare('UPDATE tracks SET album = ? WHERE id = ?')
-    .run('Transcode Album', removeId);
+    .prepare('UPDATE tracks SET album = ?, manual_bpm = ? WHERE id = ?')
+    .run('Transcode Album', 95, removeId);
+
+  const mergeSetId = Number(
+    bundle.db
+      .prepare('INSERT INTO sets (name, created_at, updated_at) VALUES (?, ?, ?)')
+      .run('Merge Set', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
+      .lastInsertRowid,
+  );
+  bundle.db
+    .prepare('INSERT INTO set_tracks (set_id, track_id, position, added_at) VALUES (?, ?, ?, ?)')
+    .run(mergeSetId, removeId, 1, '2026-01-01T00:00:00.000Z');
 
   const similar = await visitor.getPage('/similar');
   const csrf = extractCsrf(similar.html);
@@ -1224,8 +1292,16 @@ test('merging a pair keeps the older track and absorbs the duplicate', async () 
   const keepAfter = bundle.db.prepare('SELECT * FROM tracks WHERE id = ?').get(keepId);
   assert.ok(keepAfter);
   assert.equal(keepAfter.album, 'Transcode Album');
+  assert.equal(keepAfter.manual_bpm, 95);
   assert.equal(keepAfter.download_count, keepDownloads + removeDownloads);
   assert.equal(bundle.db.prepare('SELECT id FROM tracks WHERE id = ?').get(removeId), undefined);
+  assert.deepEqual(
+    bundle.db
+      .prepare('SELECT track_id, position FROM set_tracks WHERE set_id = ?')
+      .all(mergeSetId),
+    [{ track_id: keepId, position: 1 }],
+    'set membership should transfer to the kept track',
+  );
 
   assert.equal(
     fs.existsSync(path.join(tempDir, 'uploads', removeBefore.stored_name)),
@@ -1354,6 +1430,15 @@ test('beat analysis derives BPM from the audio instead of tags', async () => {
 
   assert.equal(upload.status, 302);
   const id = Number(upload.headers.get('location').match(/^\/tracks\/(\d+)/)[1]);
+  await waitFor(
+    () => {
+      const row = bundle.db
+        .prepare('SELECT bpm_source FROM tracks WHERE id = ?')
+        .get(id);
+      return row?.bpm_source !== null;
+    },
+    { label: 'BPM detection' },
+  );
   const stored = bundle.db
     .prepare('SELECT bpm, bpm_source FROM tracks WHERE id = ?')
     .get(id);
@@ -1366,9 +1451,55 @@ test('beat analysis derives BPM from the audio instead of tags', async () => {
   const page = await visitor.getPage(`/tracks/${id}`);
   assert.match(
     page.html,
-    /<dt>BPM<\/dt><dd>\d+(?:\.\d)?<\/dd>/,
+    /<span class="bpm-value">\s*\d+(?:\.\d)?\s*<\/span>/,
   );
   assert.match(page.html, /audio\/wav/);
+});
+
+test('embedded BPM tags take priority over audio analysis', async () => {
+  const tempFile = path.join(tempDir, `tag-priority-${crypto.randomUUID()}`);
+  const wavPath = `${tempFile}.wav`;
+  const mp3Path = `${tempFile}.mp3`;
+  fs.writeFileSync(wavPath, makeBeatWav({ bpm: 128, seconds: 20 }));
+
+  const converted = spawnSync(process.env.FFMPEG_PATH || 'ffmpeg', [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-y',
+    '-i',
+    wavPath,
+    '-metadata',
+    'TBPM=100',
+    '-codec:a',
+    'libmp3lame',
+    '-b:a',
+    '128k',
+    mp3Path,
+  ]);
+  fs.rmSync(wavPath, { force: true });
+  assert.equal(converted.status, 0, converted.stderr?.toString());
+
+  try {
+    const csrf = await visitor.csrfFrom('/upload');
+    const upload = await visitor.postMultipart(
+      '/upload',
+      { _csrf: csrf, uploader_name: 'Tag Priority' },
+      { buffer: fs.readFileSync(mp3Path), name: 'tag-priority.mp3', type: 'audio/mpeg' },
+      { json: true },
+    );
+    assert.equal(upload.status, 200);
+    const payload = await upload.json();
+    assert.equal(payload.ok, true);
+
+    const stored = bundle.db
+      .prepare('SELECT bpm, bpm_source FROM tracks WHERE id = ?')
+      .get(payload.track.id);
+    assert.equal(stored.bpm_source, 'tag');
+    assert.equal(stored.bpm, 100);
+  } finally {
+    fs.rmSync(mp3Path, { force: true });
+  }
 });
 
 test('large files can be uploaded in resumable chunks', async () => {
@@ -1414,6 +1545,17 @@ test('large files can be uploaded in resumable chunks', async () => {
   assert.equal(completed.duplicate, false);
   assert.match(completed.track.url, /^\/tracks\/\d+$/);
 
+  const completedId = Number(completed.track.url.split('/').pop());
+  await waitFor(
+    () => {
+      const row = bundle.db
+        .prepare('SELECT bpm_source FROM tracks WHERE id = ?')
+        .get(completedId);
+      return row?.bpm_source !== null;
+    },
+    { label: 'chunked BPM detection' },
+  );
+
   const retryResponse = await visitor.postFormJson('/upload/complete', {
     _csrf: csrf,
     uploadId: init.uploadId,
@@ -1424,7 +1566,272 @@ test('large files can be uploaded in resumable chunks', async () => {
 
   const page = await visitor.getPage(completed.track.url);
   assert.match(page.html, /Chunk Test|Chunked Test/);
-  assert.match(page.html, /<dt>BPM<\/dt><dd>\d+(?:\.\d)?<\/dd>/);
+  assert.match(page.html, /<span class="bpm-value">\s*\d+(?:\.\d)?\s*<\/span>/);
+});
+
+test('sets can be built, sorted by BPM and manually overridden', async () => {
+  const csrf = await visitor.csrfFrom('/sets');
+  const setId = await createSet('Warmup', csrf);
+
+  const unknown = insertTrackFixture({
+    title: 'Unknown Tempo',
+    artist: 'Mystery',
+    bpmSource: 'none',
+  }).id;
+  const fast = insertTrackFixture({
+    title: 'Fast One',
+    artist: 'Tempo',
+    bpm: 170,
+    bpmSource: 'tag',
+  }).id;
+  const tieB = insertTrackFixture({
+    title: 'Tie B',
+    artist: 'Same Tempo',
+    bpm: 120,
+    bpmSource: 'tag',
+  }).id;
+  const slow = insertTrackFixture({
+    title: 'Ninety',
+    artist: 'Tempo',
+    bpm: 90,
+    bpmSource: 'tag',
+  }).id;
+  const overridden = insertTrackFixture({
+    title: 'Manual Low',
+    artist: 'Tempo',
+    bpm: 200,
+    bpmSource: 'tag',
+    manualBpm: 80,
+  }).id;
+  const tieA = insertTrackFixture({
+    title: 'Tie A',
+    artist: 'Same Tempo',
+    bpm: 120,
+    bpmSource: 'tag',
+  }).id;
+
+  for (const trackId of [unknown, fast, tieB, slow, overridden, tieA]) {
+    await addTrackToSet(setId, trackId, csrf);
+  }
+
+  const page = await visitor.getPage(`/sets/${setId}`);
+  assert.equal(page.response.status, 200);
+  assert.match(page.html, /Warmup/);
+  assert.match(page.html, /Sorted by BPM/);
+  assert.match(page.html, /id="bpm-\d+"/);
+
+  const expectedOrder = ['Manual Low', 'Ninety', 'Tie B', 'Tie A', 'Fast One', 'Unknown Tempo'];
+  const positions = expectedOrder.map((title) => page.html.indexOf(title));
+  assert.ok(positions.every((index) => index >= 0), 'all set tracks should render');
+  assert.deepEqual(
+    positions,
+    [...positions].sort((a, b) => a - b),
+    'set tracks should be sorted by BPM with stable ties',
+  );
+  assert.match(page.html, /value="80"/);
+
+  const list = await visitor.getPage('/sets');
+  assert.match(list.html, /Warmup/);
+  assert.match(list.html, /6 tracks/);
+
+  // Manual overrides win over the cached tag value and can move a track.
+  const override = await visitor.postForm(`/sets/${setId}/bpm`, {
+    _csrf: csrf,
+    track_id: String(tieA),
+    bpm: '60',
+  });
+  assert.equal(override.status, 302);
+  let stored = bundle.db
+    .prepare('SELECT manual_bpm FROM tracks WHERE id = ?')
+    .get(tieA);
+  assert.equal(stored.manual_bpm, 60);
+
+  const reordered = await visitor.getPage(`/sets/${setId}`);
+  assert.ok(
+    reordered.html.indexOf('Tie A') < reordered.html.indexOf('Manual Low'),
+    'a 60 BPM manual override should sort before an 80 BPM track',
+  );
+
+  // Clearing the override returns to the cached BPM.
+  const cleared = await visitor.postForm(`/sets/${setId}/bpm`, {
+    _csrf: csrf,
+    track_id: String(tieA),
+    bpm: '',
+  });
+  assert.equal(cleared.status, 302);
+  stored = bundle.db.prepare('SELECT manual_bpm FROM tracks WHERE id = ?').get(tieA);
+  assert.equal(stored.manual_bpm, null);
+
+  const removed = await visitor.postForm(`/sets/${setId}/remove`, {
+    _csrf: csrf,
+    track_id: String(tieB),
+  });
+  assert.equal(removed.status, 302);
+  const membership = bundle.db
+    .prepare('SELECT 1 AS found FROM set_tracks WHERE set_id = ? AND track_id = ?')
+    .get(setId, tieB);
+  assert.equal(membership, undefined);
+
+  const renamed = await visitor.postForm(`/sets/${setId}/rename`, {
+    _csrf: csrf,
+    name: 'Peak Time',
+  });
+  assert.equal(renamed.status, 302);
+  const renamedPage = await visitor.getPage(`/sets/${setId}`);
+  assert.match(renamedPage.html, /Peak Time/);
+});
+
+test('set downloads stream a sanitized BPM-ordered zip without changing originals', async () => {
+  const csrf = await visitor.csrfFrom('/sets');
+  const setId = await createSet('Road / Trip?', csrf);
+
+  const unknown = insertTrackFixture({
+    title: 'Mystery',
+    artist: 'Unknown?',
+    bpmSource: 'none',
+    originalName: 'three.wav',
+  });
+  const middle = insertTrackFixture({
+    title: 'C*D',
+    artist: 'A:B',
+    bpm: 120,
+    bpmSource: 'tag',
+    originalName: 'two.wav',
+  });
+  const tie = insertTrackFixture({
+    title: 'Tie C',
+    artist: 'A:B',
+    bpm: 120,
+    bpmSource: 'tag',
+    originalName: 'tie.wav',
+  });
+  const first = insertTrackFixture({
+    title: "Don't / Stop?",
+    artist: 'AC/DC',
+    bpm: 92,
+    bpmSource: 'tag',
+    originalName: 'one?.wav',
+  });
+
+  for (const track of [unknown, middle, tie, first]) {
+    await addTrackToSet(setId, track.id, csrf);
+  }
+
+  const before = new Map(
+    [first, middle, tie, unknown].map((track) => [
+      track.storedName,
+      fs.readFileSync(path.join(bundle.config.uploadsDir, track.storedName)),
+    ]),
+  );
+  const countBefore = bundle.db
+    .prepare('SELECT SUM(download_count) AS count FROM tracks WHERE id IN (?, ?, ?, ?)')
+    .get(first.id, middle.id, tie.id, unknown.id).count;
+
+  const response = await fetch(`${base}/sets/${setId}/download`);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('content-type'), 'application/zip');
+  assert.match(response.headers.get('content-disposition'), /Road Trip\.zip/);
+
+  const zip = new AdmZip(Buffer.from(await response.arrayBuffer()));
+  const entries = zip.getEntries();
+  assert.deepEqual(
+    entries.map((entry) => entry.entryName),
+    [
+      "Road Trip/01 - 092 BPM - AC DC - Don't Stop.wav",
+      'Road Trip/02 - 120 BPM - A B - C D.wav',
+      'Road Trip/03 - 120 BPM - A B - Tie C.wav',
+      'Road Trip/04 - --- BPM - Unknown - Mystery.wav',
+    ],
+  );
+  assert.ok(entries[0].getData().equals(first.buffer));
+  assert.ok(entries[1].getData().equals(middle.buffer));
+  assert.ok(entries[2].getData().equals(tie.buffer));
+  assert.ok(entries[3].getData().equals(unknown.buffer));
+
+  for (const [storedName, contents] of before) {
+    assert.ok(
+      fs.readFileSync(path.join(bundle.config.uploadsDir, storedName)).equals(contents),
+      'downloading a set must not modify the original file',
+    );
+  }
+
+  const countAfter = bundle.db
+    .prepare('SELECT SUM(download_count) AS count FROM tracks WHERE id IN (?, ?, ?, ?)')
+    .get(first.id, middle.id, tie.id, unknown.id).count;
+  assert.equal(countAfter, countBefore + 4);
+
+  const head = await fetch(`${base}/sets/${setId}/download`, { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get('content-type'), 'application/zip');
+  const countAfterHead = bundle.db
+    .prepare('SELECT SUM(download_count) AS count FROM tracks WHERE id IN (?, ?, ?, ?)')
+    .get(first.id, middle.id, tie.id, unknown.id).count;
+  assert.equal(countAfterHead, countAfter);
+});
+
+test('adding a track lazily detects and caches its BPM', async () => {
+  const csrf = await visitor.csrfFrom('/sets');
+  const setId = await createSet('Detection', csrf);
+  const beat = insertTrackFixture({
+    title: 'Lazy Beat',
+    artist: 'Detector',
+    originalName: 'lazy-beat.wav',
+    buffer: makeBeatWav({ bpm: 120, seconds: 20 }),
+  });
+
+  await addTrackToSet(setId, beat.id, csrf);
+  await waitFor(
+    () => {
+      const row = bundle.db
+        .prepare('SELECT bpm_source FROM tracks WHERE id = ?')
+        .get(beat.id);
+      return row?.bpm_source !== null;
+    },
+    { label: 'lazy set BPM detection' },
+  );
+
+  const stored = bundle.db
+    .prepare('SELECT bpm, bpm_source FROM tracks WHERE id = ?')
+    .get(beat.id);
+  assert.equal(stored.bpm_source, 'analyzed');
+  assert.ok(Math.abs(stored.bpm - 120) <= 2);
+
+  const status = await visitor.request(`/sets/${setId}/status`);
+  assert.equal(status.status, 200);
+  const statusPayload = await status.json();
+  assert.deepEqual(statusPayload, { ok: true, pending: 0 });
+
+  const page = await visitor.getPage(`/sets/${setId}`);
+  assert.match(page.html, /Lazy Beat/);
+  assert.match(page.html, /value="\d+(?:\.\d)?"/);
+
+  const wrongConfirm = await visitor.postForm(`/sets/${setId}/delete`, {
+    _csrf: csrf,
+    confirm: '',
+  });
+  assert.equal(wrongConfirm.status, 400);
+
+  const deleted = await visitor.postForm(`/sets/${setId}/delete`, {
+    _csrf: csrf,
+    confirm: 'yes',
+  });
+  assert.equal(deleted.status, 302);
+  const gone = await visitor.getPage(`/sets/${setId}`);
+  assert.equal(gone.response.status, 404);
+  assert.equal(
+    bundle.db
+      .prepare('SELECT COUNT(*) AS count FROM set_tracks WHERE set_id = ?')
+      .get(setId).count,
+    0,
+    'deleting a set should remove its memberships',
+  );
+  assert.ok(bundle.db.prepare('SELECT id FROM tracks WHERE id = ?').get(beat.id));
+  assert.ok(fs.existsSync(path.join(bundle.config.uploadsDir, beat.storedName)));
+});
+
+test('set mutations require a CSRF token', async () => {
+  const response = await visitor.postForm('/sets', { name: 'No token' });
+  assert.equal(response.status, 403);
 });
 
 test('selected tracks download together as a zip archive', async () => {
@@ -1581,6 +1988,8 @@ test('there is no delete endpoint and no account tables', async () => {
   assert.ok(tables.includes('tracks'));
   assert.ok(tables.includes('track_similarities'));
   assert.ok(tables.includes('ignored_similarities'));
+  assert.ok(tables.includes('sets'));
+  assert.ok(tables.includes('set_tracks'));
   assert.ok(!tables.includes('users'), 'users table should be gone');
   assert.ok(!tables.includes('sessions'), 'sessions table should be gone');
 
@@ -1588,13 +1997,14 @@ test('there is no delete endpoint and no account tables', async () => {
   assert.ok(columns.includes('uploader_name'));
   assert.ok(columns.includes('bpm'));
   assert.ok(columns.includes('bpm_source'));
+  assert.ok(columns.includes('manual_bpm'));
   assert.ok(columns.includes('waveform'));
   assert.ok(columns.includes('fingerprint'));
   assert.ok(columns.includes('fingerprint_source'));
   assert.ok(!columns.includes('uploader_id'));
 
   const version = bundle.db.pragma('user_version', { simple: true });
-  assert.equal(version, 6);
+  assert.equal(version, 7);
 
   const csrf = await visitor.csrfFrom('/upload');
   const deletion = await fetch(`${base}/tracks/${tracks.taggedId}/delete`, {

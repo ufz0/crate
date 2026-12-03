@@ -39,7 +39,52 @@
       <% if (track.duration_sec) { %>
         <div class="meta-row"><dt>Length</dt><dd><%= formatDuration(track.duration_sec) %></dd></div>
       <% } %>
-      <div class="meta-row"><dt>BPM</dt><dd><%= track.bpm ? (Number.isInteger(track.bpm) ? track.bpm : Number(track.bpm).toFixed(1)) : '—' %></dd></div>
+      <div class="meta-row">
+        <dt>BPM</dt>
+        <dd class="bpm-detail">
+          <span class="bpm-value">
+            <% if (track.manual_bpm != null) { %>
+              <%= Number.isInteger(track.manual_bpm) ? track.manual_bpm : Number(track.manual_bpm).toFixed(1) %>
+            <% } else if (track.bpm != null) { %>
+              <%= Number.isInteger(track.bpm) ? track.bpm : Number(track.bpm).toFixed(1) %>
+            <% } else if (track.bpm_source === null) { %>
+              Detecting…
+            <% } else { %>
+              —
+            <% } %>
+          </span>
+          <span class="bpm-source">
+            <% if (track.manual_bpm != null) { %>manual
+            <% } else if (track.bpm_source === 'analyzed') { %>detected
+            <% } else if (track.bpm_source === 'tag') { %>tag
+            <% } else if (track.bpm_source === null) { %>detecting
+            <% } else { %>unknown<% } %>
+          </span>
+          <form class="track-bpm-form" method="post" action="/tracks/<%= track.id %>/bpm">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <label class="visually-hidden" for="track-bpm">Set BPM</label>
+            <input
+              class="input bpm-input"
+              id="track-bpm"
+              type="number"
+              name="bpm"
+              min="20"
+              max="300"
+              step="0.1"
+              value="<%= track.manual_bpm ?? track.bpm ?? '' %>"
+              placeholder="BPM"
+            >
+            <button class="button button--secondary button--sm" type="submit">Save</button>
+          </form>
+          <% if (track.manual_bpm != null) { %>
+            <form method="post" action="/tracks/<%= track.id %>/bpm">
+              <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+              <input type="hidden" name="bpm" value="">
+              <button class="button button--ghost button--sm" type="submit">Clear</button>
+            </form>
+          <% } %>
+        </dd>
+      </div>
       <div class="meta-row">
         <dt>File</dt>
         <dd class="meta-file">
@@ -54,6 +99,13 @@
     </dl>
   </div>
 </article>
+
+<% if (track.manual_bpm == null && track.bpm_source == null) { %>
+  <p class="bpm-status" data-bpm-status-url="/tracks/<%= track.id %>/bpm-status">
+    <span class="bpm-status-dot" aria-hidden="true"></span>
+    Detecting BPM…
+  </p>
+<% } %>
 
 <section class="player" data-player aria-label="Preview player">
   <audio
