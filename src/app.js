@@ -17,6 +17,7 @@ const NOTICES = {
   merged: { kind: 'success', text: 'The tracks were merged.' },
   'merged-all': { kind: 'success', text: 'Exact duplicate tracks were merged.' },
   'no-exact-matches': { kind: 'info', text: 'There are no 100% matches to merge.' },
+  ignored: { kind: 'success', text: 'That match is hidden from Similar.' },
 };
 
 const TEMP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -120,7 +121,12 @@ export function createApp(overrides = {}) {
   });
 
   const countSimilarPairs = db.prepare(
-    'SELECT COUNT(*) AS count FROM track_similarities',
+    `SELECT COUNT(*) AS count
+       FROM track_similarities s
+      WHERE NOT EXISTS (
+            SELECT 1 FROM ignored_similarities i
+             WHERE i.track_a = s.track_a AND i.track_b = s.track_b
+          )`,
   );
 
   const app = express();

@@ -1163,7 +1163,8 @@ select {
 }
 
 .similar-merge-all,
-.similar-merge-form {
+.similar-merge-form,
+.similar-ignore-form {
   margin: 0;
 }
 
@@ -2051,6 +2052,7 @@ body.has-player .content {
 
   .similar-match {
     flex-direction: row;
+    flex-wrap: wrap;
     justify-content: center;
     gap: 6px;
     min-width: 0;

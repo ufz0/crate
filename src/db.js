@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3';
 
-const CURRENT_VERSION = 5;
+const CURRENT_VERSION = 6;
 
 const TRACK_COLUMNS = `(
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -44,6 +44,16 @@ const SIMILARITIES_TABLE = `
   );
   CREATE INDEX IF NOT EXISTS track_similarities_score
     ON track_similarities(score DESC);
+`;
+
+const IGNORED_SIMILARITIES_TABLE = `
+  CREATE TABLE IF NOT EXISTS ignored_similarities (
+    track_a    INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    track_b    INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (track_a, track_b),
+    CHECK (track_a < track_b)
+  );
 `;
 
 function tableExists(db, name) {
@@ -166,7 +176,8 @@ function prepareSchema(db) {
   }
 
   // v3 added BPM; v4 records whether it came from audio analysis; v5 adds the
-  // waveform display data, the similarity fingerprint, and the pair table.
+  // waveform display data, the similarity fingerprint, and the pair table;
+  // v6 remembers pairs the visitor chose to hide from Similar.
   const finalColumns = columnNames(db, 'tracks');
   if (!finalColumns.includes('bpm')) {
     db.exec('ALTER TABLE tracks ADD COLUMN bpm REAL');
@@ -184,6 +195,7 @@ function prepareSchema(db) {
     db.exec('ALTER TABLE tracks ADD COLUMN fingerprint_source TEXT');
   }
   db.exec(SIMILARITIES_TABLE);
+  db.exec(IGNORED_SIMILARITIES_TABLE);
   db.pragma(`user_version = ${CURRENT_VERSION}`);
 }
 

@@ -17,6 +17,16 @@ const UPSERT_PAIR = `
   ON CONFLICT(track_a, track_b) DO UPDATE SET score = excluded.score
 `;
 
+/** Hide a pair from Similar without touching either track or file. */
+export function ignoreSimilarityPair(db, idA, idB) {
+  const [trackA, trackB] = idA < idB ? [idA, idB] : [idB, idA];
+  db.prepare(
+    `INSERT INTO ignored_similarities (track_a, track_b, created_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(track_a, track_b) DO NOTHING`,
+  ).run(trackA, trackB, new Date().toISOString());
+}
+
 /**
  * Compare one track with every other fingerprinted track and upsert pairs
  * above the threshold. Used by the upload pipeline.

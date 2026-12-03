@@ -252,38 +252,42 @@
   });
 
   /* ---------------------------------------------------------------- */
-  /* Similar-track merge confirmation                                  */
+  /* Similar-track confirmations                                       */
   /* ---------------------------------------------------------------- */
 
-  var mergeDialog = document.querySelector('[data-merge-dialog]');
-  if (mergeDialog && typeof mergeDialog.showModal === 'function') {
-    var mergeDialogTitle = mergeDialog.querySelector('[data-merge-dialog-title]');
-    var mergeDialogText = mergeDialog.querySelector('[data-merge-dialog-text]');
-    var mergeDialogNote = mergeDialog.querySelector('[data-merge-dialog-note]');
-    var mergeConfirm = mergeDialog.querySelector('[data-merge-confirm]');
-    var pendingMergeForm = null;
+  var confirmDialog = document.querySelector('[data-confirm-dialog]');
+  if (confirmDialog && typeof confirmDialog.showModal === 'function') {
+    var confirmTitle = confirmDialog.querySelector('[data-confirm-dialog-title]');
+    var confirmText = confirmDialog.querySelector('[data-confirm-dialog-text]');
+    var confirmNote = confirmDialog.querySelector('[data-confirm-dialog-note]');
+    var confirmSubmit = confirmDialog.querySelector('[data-confirm-submit]');
+    var pendingConfirmForm = null;
 
-    function openMergeDialog(form, title, text, note, enabled) {
-      pendingMergeForm = form;
-      mergeDialogTitle.textContent = title;
-      mergeDialogText.textContent = text;
-      mergeDialogNote.textContent = note || '';
-      mergeDialogNote.hidden = !note;
-      mergeConfirm.disabled = !enabled;
-      mergeDialog.showModal();
+    function openConfirmDialog(form, options) {
+      pendingConfirmForm = form;
+      confirmTitle.textContent = options.title;
+      confirmText.textContent = options.text;
+      confirmNote.textContent = options.note || '';
+      confirmNote.hidden = !options.note;
+      confirmSubmit.textContent = options.label || 'Continue';
+      confirmSubmit.className = options.danger
+        ? 'button button--danger'
+        : 'button button--primary';
+      confirmSubmit.disabled = !options.enabled;
+      confirmDialog.showModal();
     }
 
-    mergeDialog.addEventListener('close', function () {
-      pendingMergeForm = null;
+    confirmDialog.addEventListener('close', function () {
+      pendingConfirmForm = null;
     });
 
-    mergeConfirm.addEventListener('click', function () {
-      if (!pendingMergeForm) return;
-      var form = pendingMergeForm;
+    confirmSubmit.addEventListener('click', function () {
+      if (!pendingConfirmForm) return;
+      var form = pendingConfirmForm;
       var confirmation = form.querySelector('[name="confirm"]');
       if (confirmation) confirmation.value = 'yes';
-      pendingMergeForm = null;
-      mergeDialog.close();
+      pendingConfirmForm = null;
+      confirmDialog.close();
       form.submit();
     });
 
@@ -295,17 +299,44 @@
           var keepTitle = button.getAttribute('data-keep-title');
           var removeTitle = button.getAttribute('data-remove-title');
           var score = button.getAttribute('data-score');
-          openMergeDialog(
-            button.form,
-            'Merge these tracks?',
-            '"' +
+          openConfirmDialog(button.form, {
+            title: 'Merge these tracks?',
+            text:
+              '"' +
               removeTitle +
               '" will be removed. Its downloads and metadata are added to "' +
               keepTitle +
               '".',
-            score + '% similar. The older track is kept.',
-            true,
-          );
+            note: score + '% similar. The older track is kept.',
+            label: 'Merge',
+            danger: true,
+            enabled: true,
+          });
+        });
+      },
+    );
+
+    Array.prototype.forEach.call(
+      document.querySelectorAll('[data-ignore-pair]'),
+      function (button) {
+        button.addEventListener('click', function (event) {
+          event.preventDefault();
+          var titleA = button.getAttribute('data-title-a');
+          var titleB = button.getAttribute('data-title-b');
+          openConfirmDialog(button.form, {
+            title: 'Hide this match?',
+            text:
+              '"' +
+              titleA +
+              '" and "' +
+              titleB +
+              '" will no longer appear together in Similar. ' +
+              'Neither track or file is changed.',
+            note: 'This only hides the match; downloads and files stay untouched.',
+            label: 'Hide match',
+            danger: false,
+            enabled: true,
+          });
         });
       },
     );
@@ -331,15 +362,17 @@
             'Only pairs with a 100% match are merged. ' +
             'There are currently no 100% matches.';
         }
-        openMergeDialog(
-          mergeAllButton.form,
-          'Merge all exact matches?',
-          text,
-          removals > 0
-            ? 'The oldest track in each group is kept. Pairs below 100% stay untouched.'
-            : 'Nothing will be removed.',
-          removals > 0,
-        );
+        openConfirmDialog(mergeAllButton.form, {
+          title: 'Merge all exact matches?',
+          text: text,
+          note:
+            removals > 0
+              ? 'The oldest track in each group is kept. Pairs below 100% stay untouched.'
+              : 'Nothing will be removed.',
+          label: 'Merge',
+          danger: true,
+          enabled: removals > 0,
+        });
       });
     }
   }

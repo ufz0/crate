@@ -21,7 +21,7 @@ import {
 import { analyzeBpm } from '../bpm.js';
 import { analyzeFingerprint } from '../fingerprint.js';
 import { exactMergePlan, mergeExactMatches, mergeTrackPair } from '../merge.js';
-import { updateSimilaritiesForTrack } from '../similarity.js';
+import { ignoreSimilarityPair, updateSimilaritiesForTrack } from '../similarity.js';
 import { HttpError, notFound } from '../errors.js';
 import { cleanText, isValidCsrf } from '../security.js';
 
@@ -269,6 +269,10 @@ export function createTracksRouter({ db, config }) {
            FROM track_similarities s
            JOIN tracks a ON a.id = s.track_a
            JOIN tracks b ON b.id = s.track_b
+          WHERE NOT EXISTS (
+                SELECT 1 FROM ignored_similarities i
+                 WHERE i.track_a = s.track_a AND i.track_b = s.track_b
+              )
           ORDER BY s.score DESC, a.id ASC, b.id ASC`,
       )
       .all();
@@ -298,7 +302,7 @@ export function createTracksRouter({ db, config }) {
     });
   });
 
-  function requireMergeConfirmation(req) {
+  function requireConfirmedAction(req) {
     if (!isValidCsrf(req)) {
       throw new HttpError(403, 'Your security token was missing or expired.', {
         title: 'Request expired',
@@ -306,14 +310,14 @@ export function createTracksRouter({ db, config }) {
       });
     }
     if (req.body?.confirm !== 'yes') {
-      throw new HttpError(400, 'Confirm the merge before continuing.', {
-        title: 'Merge not confirmed',
+      throw new HttpError(400, 'Confirm this action before continuing.', {
+        title: 'Action not confirmed',
       });
     }
   }
 
   router.post('/similar/merge', async (req, res) => {
-    requireMergeConfirmation(req);
+    requireConfirmedAction(req);
 
     const idA = parseId(req.body?.track_a);
     const idB = parseId(req.body?.track_b);
@@ -340,11 +344,38 @@ export function createTracksRouter({ db, config }) {
   });
 
   router.post('/similar/merge-all', async (req, res) => {
-    requireMergeConfirmation(req);
+    requireConfirmedAction(req);
     const removed = await mergeExactMatches(db, config);
     return res.redirect(
       removed > 0 ? '/similar?notice=merged-all' : '/similar?notice=no-exact-matches',
     );
+  });
+
+  router.post('/similar/ignore', async (req, res) => {
+    requireConfirmedAction(req);
+
+    const idA = parseId(req.body?.track_a);
+    const idB = parseId(req.body?.track_b);
+    if (!idA || !idB || idA === idB) {
+      throw new HttpError(400, 'Choose two different tracks.', {
+        title: 'Nothing to hide',
+      });
+    }
+
+    const [trackA, trackB] = idA < idB ? [idA, idB] : [idB, idA];
+    const pair = db
+      .prepare(
+        'SELECT score FROM track_similarities WHERE track_a = ? AND track_b = ?',
+      )
+      .get(trackA, trackB);
+    if (!pair) {
+      throw new HttpError(409, 'Those tracks are no longer a similar pair.', {
+        title: 'Nothing to hide',
+      });
+    }
+
+    ignoreSimilarityPair(db, trackA, trackB);
+    return res.redirect('/similar?notice=ignored');
   });
 
   /* ---------------------------------------------------------------- */

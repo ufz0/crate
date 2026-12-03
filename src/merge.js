@@ -24,10 +24,14 @@ function orderedPair(a, b) {
 export function exactMergePlan(db) {
   const rows = db
     .prepare(
-      `SELECT track_a, track_b
-         FROM track_similarities
-        WHERE score >= ?
-        ORDER BY track_a ASC, track_b ASC`,
+      `SELECT s.track_a, s.track_b
+         FROM track_similarities s
+        WHERE s.score >= ?
+          AND NOT EXISTS (
+                SELECT 1 FROM ignored_similarities i
+                 WHERE i.track_a = s.track_a AND i.track_b = s.track_b
+              )
+        ORDER BY s.track_a ASC, s.track_b ASC`,
     )
     .all(EXACT_MATCH_THRESHOLD);
 
@@ -141,6 +145,27 @@ export async function mergeTrackPair(db, config, idA, idB) {
       if (other === keepId) continue;
       const [trackA, trackB] = orderedPair(keepId, other);
       upsertPair.run(trackA, trackB, pair.score);
+    }
+
+    const ignored = db
+      .prepare(
+        `SELECT track_a, track_b, created_at
+           FROM ignored_similarities
+          WHERE track_a = ? OR track_b = ?`,
+      )
+      .all(removeId, removeId);
+
+    const insertIgnored = db.prepare(
+      `INSERT INTO ignored_similarities (track_a, track_b, created_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(track_a, track_b) DO NOTHING`,
+    );
+
+    for (const pair of ignored) {
+      const other = pair.track_a === removeId ? pair.track_b : pair.track_a;
+      if (other === keepId) continue;
+      const [trackA, trackB] = orderedPair(keepId, other);
+      insertIgnored.run(trackA, trackB, pair.created_at);
     }
 
     db.prepare(

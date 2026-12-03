@@ -67,6 +67,22 @@
               Merge
             </button>
           </form>
+          <form class="similar-ignore-form" method="post" action="/similar/ignore">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <input type="hidden" name="confirm" value="">
+            <input type="hidden" name="track_a" value="<%= pair.a.id %>">
+            <input type="hidden" name="track_b" value="<%= pair.b.id %>">
+            <button
+              class="button button--ghost button--sm"
+              type="submit"
+              data-ignore-pair
+              data-title-a="<%= pair.a.title %>"
+              data-title-b="<%= pair.b.title %>"
+              aria-label="Hide <%= pair.a.title %> and <%= pair.b.title %> from similar tracks"
+            >
+              Not similar
+            </button>
+          </form>
         </div>
 
         <div class="similar-track">
@@ -85,17 +101,17 @@
 
   <dialog
     class="confirm-dialog"
-    data-merge-dialog
-    aria-labelledby="merge-dialog-title"
-    aria-describedby="merge-dialog-text"
+    data-confirm-dialog
+    aria-labelledby="confirm-dialog-title"
+    aria-describedby="confirm-dialog-text"
   >
     <form class="confirm-dialog-form" method="dialog">
-      <h2 id="merge-dialog-title" data-merge-dialog-title>Merge tracks?</h2>
-      <p class="confirm-dialog-text" id="merge-dialog-text" data-merge-dialog-text></p>
-      <p class="confirm-dialog-note" data-merge-dialog-note hidden></p>
+      <h2 id="confirm-dialog-title" data-confirm-dialog-title>Continue?</h2>
+      <p class="confirm-dialog-text" id="confirm-dialog-text" data-confirm-dialog-text></p>
+      <p class="confirm-dialog-note" data-confirm-dialog-note hidden></p>
       <div class="confirm-dialog-actions">
         <button class="button button--ghost" type="submit" value="cancel" autofocus>Cancel</button>
-        <button class="button button--danger" type="button" data-merge-confirm>Merge</button>
+        <button class="button button--primary" type="button" data-confirm-submit>Continue</button>
       </div>
     </form>
   </dialog>

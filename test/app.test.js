@@ -1121,7 +1121,9 @@ test('merge all only merges 100% matches and reports the plan', async () => {
   assert.match(similar.html, /data-exact-pairs="3"/);
   assert.match(similar.html, /data-exact-removals="2"/);
   assert.match(similar.html, /data-merge-pair/);
-  assert.match(similar.html, /data-merge-dialog/);
+  assert.match(similar.html, /data-ignore-pair/);
+  assert.match(similar.html, /data-confirm-dialog/);
+  assert.match(similar.html, /data-confirm-submit/);
   assert.match(similar.html, />\s*Merge all\s*</);
 
   const pageCsrf = extractCsrf(similar.html);
@@ -1129,7 +1131,7 @@ test('merge all only merges 100% matches and reports the plan', async () => {
     _csrf: pageCsrf,
   });
   assert.equal(unconfirmed.status, 400);
-  assert.match(await unconfirmed.text(), /Confirm the merge/);
+  assert.match(await unconfirmed.text(), /Confirm this action/);
 
   const badCsrf = await visitor.postForm('/similar/merge-all', {
     _csrf: '0'.repeat(64),
@@ -1240,6 +1242,105 @@ test('merging a pair keeps the older track and absorbs the duplicate', async () 
   const afterPage = await visitor.getPage('/similar?notice=merged');
   assert.match(afterPage.html, /The tracks were merged/);
   assert.doesNotMatch(afterPage.html, /Pattern Transcode/);
+});
+
+test('hiding a match removes it from similar and merge all', async () => {
+  const csrf = await visitor.csrfFrom('/upload');
+  const ids = [];
+
+  for (const suffix of ['A', 'B']) {
+    const wav = makeWav({
+      title: `Ignore ${suffix}`,
+      artist: 'Ignore Test',
+      frequency: 587,
+      seconds: 3,
+    });
+    const upload = await visitor.postMultipart(
+      '/upload',
+      {
+        _csrf: csrf,
+        uploader_name: 'Ignore Test',
+        title: `Ignore ${suffix}`,
+      },
+      { buffer: wav, name: `ignore-${suffix.toLowerCase()}.wav` },
+    );
+    assert.equal(upload.status, 302);
+    ids.push(Number(upload.headers.get('location').match(/^\/tracks\/(\d+)/)[1]));
+  }
+  const [trackA, trackB] = ids.sort((a, b) => a - b);
+  assert.ok(
+    bundle.db
+      .prepare('SELECT score FROM track_similarities WHERE track_a = ? AND track_b = ?')
+      .get(trackA, trackB),
+    'the fixture should be an exact pair',
+  );
+
+  const similar = await visitor.getPage('/similar');
+  assert.match(similar.html, /data-ignore-pair/);
+  assert.match(similar.html, /data-confirm-dialog/);
+  assert.match(similar.html, /Ignore B/);
+  const pageCsrf = extractCsrf(similar.html);
+
+  const unconfirmed = await visitor.postForm('/similar/ignore', {
+    _csrf: pageCsrf,
+    track_a: trackA,
+    track_b: trackB,
+  });
+  assert.equal(unconfirmed.status, 400);
+  assert.match(await unconfirmed.text(), /Confirm this action/);
+
+  const hidden = await visitor.postForm('/similar/ignore', {
+    _csrf: pageCsrf,
+    confirm: 'yes',
+    track_a: trackA,
+    track_b: trackB,
+  });
+  assert.equal(hidden.status, 302);
+  assert.equal(hidden.headers.get('location'), '/similar?notice=ignored');
+
+  const ignored = bundle.db
+    .prepare('SELECT 1 AS found FROM ignored_similarities WHERE track_a = ? AND track_b = ?')
+    .get(trackA, trackB);
+  assert.ok(ignored);
+
+  const afterPage = await visitor.getPage('/similar?notice=ignored');
+  assert.match(afterPage.html, /That match is hidden from Similar/);
+  assert.doesNotMatch(afterPage.html, /Ignore A/);
+  assert.doesNotMatch(afterPage.html, /Ignore B/);
+
+  const visiblePairs = bundle.db
+    .prepare(
+      `SELECT COUNT(*) AS count
+         FROM track_similarities s
+        WHERE NOT EXISTS (
+              SELECT 1 FROM ignored_similarities i
+               WHERE i.track_a = s.track_a AND i.track_b = s.track_b
+            )`,
+    )
+    .get().count;
+  const library = await visitor.getPage('/');
+  if (visiblePairs > 0) {
+    assert.match(
+      library.html,
+      new RegExp(`<strong>${visiblePairs}</strong> similar`),
+    );
+  } else {
+    assert.doesNotMatch(library.html, /similar-banner/);
+  }
+
+  const mergeAll = await visitor.postForm('/similar/merge-all', {
+    _csrf: pageCsrf,
+    confirm: 'yes',
+  });
+  assert.equal(mergeAll.status, 302);
+  assert.ok(
+    bundle.db.prepare('SELECT id FROM tracks WHERE id = ?').get(trackA),
+    'merge all must leave ignored tracks alone',
+  );
+  assert.ok(
+    bundle.db.prepare('SELECT id FROM tracks WHERE id = ?').get(trackB),
+    'merge all must leave ignored tracks alone',
+  );
 });
 
 test('beat analysis derives BPM from the audio instead of tags', async () => {
@@ -1479,6 +1580,7 @@ test('there is no delete endpoint and no account tables', async () => {
     .map((row) => row.name);
   assert.ok(tables.includes('tracks'));
   assert.ok(tables.includes('track_similarities'));
+  assert.ok(tables.includes('ignored_similarities'));
   assert.ok(!tables.includes('users'), 'users table should be gone');
   assert.ok(!tables.includes('sessions'), 'sessions table should be gone');
 
@@ -1492,7 +1594,7 @@ test('there is no delete endpoint and no account tables', async () => {
   assert.ok(!columns.includes('uploader_id'));
 
   const version = bundle.db.pragma('user_version', { simple: true });
-  assert.equal(version, 5);
+  assert.equal(version, 6);
 
   const csrf = await visitor.csrfFrom('/upload');
   const deletion = await fetch(`${base}/tracks/${tracks.taggedId}/delete`, {

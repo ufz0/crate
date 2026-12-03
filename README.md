@@ -7,7 +7,8 @@ Crate is a small, self-hosted music library built for **downloading**, with a li
 - A public library with search, sorting, pagination and download counts.
 - Download buttons fill orange with a "Saved" confirmation after a download and stay that way until the page is refreshed. "Back to library" returns to the same page, sort, page size and search.
 - Every upload is scanned into a compact waveform and audio fingerprint. Strongly similar recordings are listed in a top banner and the `/similar` view.
-- Duplicate recordings can be merged from `/similar`, with a confirmation step. The older entry is kept, downloads and metadata are combined, and the duplicate file is removed. "Merge all" only groups pairs with a 100% match.
+- Duplicate recordings can be merged from `/similar`, with a confirmation step. The older entry is kept, downloads and metadata are combined, and the duplicate file is removed. "Merge all" only groups non-hidden pairs with a 100% match.
+- Matches that are not duplicates can be hidden from `/similar` with a confirmation step. Hiding only suppresses the pair; downloads and files are untouched.
 - Multi-file uploads with a live progress row for each file, up to 150 files and 1 GB per file by default.
 - Files larger than `UPLOAD_CHUNK_MB` (40 MB by default) are uploaded in chunks, keeping requests below Cloudflare/proxy body limits.
 - Shift-click selection to download selected tracks together as a ZIP, or download the whole library from the top of the page.
@@ -21,7 +22,7 @@ Crate is a small, self-hosted music library built for **downloading**, with a li
 - Light and dark themes, keyboard-friendly UI, mobile navigation.
 - SQLite database plus flat-file storage in one data directory.
 
-There is no login, registration, user table, session, password, role, admin area or approval step. The state-changing forms are uploads and the merge actions on `/similar`; all are protected by a CSRF token.
+There is no login, registration, user table, session, password, role, admin area or approval step. The state-changing forms are uploads plus the merge and hide actions on `/similar`; all are protected by a CSRF token.
 
 ### Uploading and selecting multiple files
 
@@ -31,7 +32,7 @@ In the library, hold Shift while clicking a track row to select it. A download b
 
 ### No general delete button
 
-Because there are no accounts, there is no owner who could safely delete an arbitrary file. Crate therefore has no standalone delete endpoint. The `/similar` view can merge duplicate recordings; merging keeps the older entry and permanently removes the duplicate file. To remove any other track, delete it from the Docker volume (or use the SQLite database directly). Files that are uploaded are public to stream and download.
+Because there are no accounts, there is no owner who could safely delete an arbitrary file. Crate therefore has no standalone delete endpoint. The `/similar` view can merge duplicate recordings; merging keeps the older entry and permanently removes the duplicate file. Hiding a match only suppresses it from Similar and never deletes anything. To remove any other track, delete it from the Docker volume (or use the SQLite database directly). Files that are uploaded are public to stream and download.
 
 ## Run it with Docker
 
@@ -133,7 +134,7 @@ Run the integration suite (spins up the real HTTP app against a temporary data d
 npm test
 ```
 
-The tests cover anonymous upload, multi-file uploads, chunked uploads, per-file JSON results, CSRF, upload validation, metadata and cover extraction, audio BPM analysis, waveform/fingerprint similarity, single and bulk merge confirmation, 100%-only merge-all, download integrity and attachment headers, preview byte-range streaming, ZIP batch downloads, search, pagination, preserved library state, download feedback markup, duplicate detection, escaping and filename safety, the absence of account routes/tables, and database migrations.
+The tests cover anonymous upload, multi-file uploads, chunked uploads, per-file JSON results, CSRF, upload validation, metadata and cover extraction, audio BPM analysis, waveform/fingerprint similarity, single and bulk merge confirmation, 100%-only merge-all, hidden matches, download integrity and attachment headers, preview byte-range streaming, ZIP batch downloads, search, pagination, preserved library state, download feedback markup, duplicate detection, escaping and filename safety, the absence of account routes/tables, and database migrations.
 
 ## Routes
 
@@ -143,6 +144,7 @@ The tests cover anonymous upload, multi-file uploads, chunked uploads, per-file 
 | `GET /similar` | Tracks whose audio fingerprints are strongly similar, with merge actions. |
 | `POST /similar/merge` | Merge one confirmed pair; keeps the older track. |
 | `POST /similar/merge-all` | Merge all connected pairs with a 100% match. |
+| `POST /similar/ignore` | Hide one confirmed pair from Similar without changing files. |
 | `GET /tracks/:id` | Track details, preview player and download button. |
 | `GET /tracks/:id/stream` | Inline audio preview with HTTP byte-range support. |
 | `GET /tracks/:id/download` | Original file as `Content-Disposition: attachment`. |
@@ -194,6 +196,7 @@ Crate v2 migrates an existing v1 database automatically on startup:
 - BPM is analyzed from the first 90 seconds of audio. Tracks shorter than 10 seconds or undecodable files fall back to embedded BPM tags; untagged tracks show `—`.
 - Similarity uses the first 60 seconds and flags strongly similar recordings, not covers or remixes. Files under ~0.8 seconds are not fingerprinted. Full pair rebuilding is O(n²), but only runs after a backfill of old tracks; uploads update pairs incrementally.
 - Merging is permanent and has no undo: the duplicate row, its audio file and any untransferred cover are deleted. "Merge all" only touches pairs at 100% similarity; single merges can be applied to any pair shown on `/similar`.
+- Hiding a pair is also permanent: it is stored in `ignored_similarities` and has no restore UI. The tracks, downloads and files are not changed.
 - Every file is public to stream and download; do not use this for private material.
 - Preview support depends on the browser's audio codecs. MP3 and WAV are widely supported; FLAC, OGG, M4A and WMA vary.
 - Upload size and disk space are bounded only by configuration and the host.
