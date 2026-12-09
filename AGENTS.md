@@ -19,7 +19,7 @@
   `DATA_DIR=/tmp/crate-dev PORT=3000 npm start`
   (default is `./data`)
 - No lint, typecheck, formatter, or CI scripts exist.
-- For deployment use `CRATE_PORT=4310 ./setup.sh`. It exports the host UID/GID, builds with `--pull --no-cache`, force-recreates the container, and waits for `/healthz`. State is a bind mount of `./data`, so it survives every rebuild.
+- For deployment use `CRATE_PORT=4310 ./setup.sh`. It exports the host UID/GID, builds with `--pull --no-cache`, force-recreates the container, and waits for `/healthz`. State is a bind mount of `./data`, so it survives every rebuild. When `./data` is empty and the old `crate_crate-data` volume exists, it first copies the volume in (mounted read-only, ownership fixed) and never modifies the volume.
 - Deployment follows the homelab Docker pattern: project/image/container/service all named `crate`, pinned `node:24-bookworm-slim`, `restart: unless-stopped`, host UID/GID through `CRATE_UID`/`CRATE_GID`, `CRATE_BIND`/`CRATE_PORT`, `/healthz` health check, log rotation, build context without runtime data.
 - `docker compose up -d` directly does **not** inherit the host timezone; pass `TZ=Europe/Vienna` or use `setup.sh`.
 

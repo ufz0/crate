@@ -51,6 +51,8 @@ export "$port_var=${!port_var:-$DEFAULT_PORT}"
 
 bind_host=${!bind_var}
 app_port=${!port_var}
+target_uid=${!uid_var}
+target_gid=${!gid_var}
 
 # Use the host's IANA timezone for dates inside the container. An explicitly
 # exported TZ takes precedence; otherwise read the host's timezone files.
@@ -75,16 +77,40 @@ fi
 # Create the persistent directories. They are ignored by git and live in the repo.
 mkdir -p "${DATA_DIRS[@]}"
 
-# One-time note for deployments that used the old named volume. Nothing is deleted.
-if [ -z "$(ls -A data)" ] && docker volume inspect crate_crate-data >/dev/null 2>&1; then
-    printf 'Note: the old named volume crate_crate-data still holds your music.\n'
-    printf 'Copy it once with:\n'
-    printf '  docker run --rm -v crate_crate-data:/old -v "%s/data:/new" alpine sh -c "cp -a /old/. /new/"\n' "$project_dir"
-fi
-
 printf 'Removing any existing %s containers ...\n' "$APP_NAME"
 "${compose[@]}" -f "$COMPOSE_FILE" down --remove-orphans >/dev/null 2>&1 || true
 docker rm -f "$APP_SLUG" >/dev/null 2>&1 || true
+
+# Older deployments kept their music in the named crate_crate-data volume.
+# Copy it into ./data once, only while ./data is empty and the container is
+# stopped so the SQLite files are quiescent. The volume is mounted read-only
+# and is never modified or removed.
+if [ -z "$(ls -A data)" ] && docker volume inspect crate_crate-data >/dev/null 2>&1; then
+    staging="data.migrating"
+    rm -rf "$staging"
+    mkdir -p "$staging"
+    printf 'Copying the old crate_crate-data volume into ./data ...\n'
+    if ! docker run --rm \
+        -v crate_crate-data:/old:ro \
+        -v "$project_dir/$staging:/new" \
+        -e TARGET_UID="$target_uid" \
+        -e TARGET_GID="$target_gid" \
+        alpine:3 sh -c 'cp -a /old/. /new/ && chown -R "$TARGET_UID:$TARGET_GID" /new'; then
+        rm -rf "$staging"
+        printf 'Migration failed; ./data was left empty and the volume is unchanged.\n' >&2
+        exit 1
+    fi
+    # Move into place only after a complete copy, so a failed run cannot leave
+    # a half-migrated library behind.
+    shopt -s dotglob nullglob
+    entries=("$staging"/*)
+    shopt -u dotglob nullglob
+    if [ ${#entries[@]} -gt 0 ]; then
+        mv -- "${entries[@]}" data/
+    fi
+    rmdir "$staging"
+    printf 'Copied. The old volume was not changed; remove it once the library looks right.\n'
+fi
 
 printf 'Building %s from scratch (no cache) ...\n' "$APP_NAME"
 "${compose[@]}" -f "$COMPOSE_FILE" build --pull --no-cache

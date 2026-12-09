@@ -50,15 +50,17 @@ The setup script works from any current directory and:
 3. detects the host timezone,
 4. creates `./data`,
 5. removes any existing container,
-6. rebuilds the image **without Docker's layer cache**,
-7. force-recreates the container and waits up to 60 seconds for the health endpoint,
-8. prints the URL, data paths, and the log and stop commands.
+6. copies an existing `crate_crate-data` volume into `./data` when `./data` is empty,
+7. rebuilds the image **without Docker's layer cache**,
+8. force-recreates the container and waits up to 60 seconds for the health endpoint,
+9. prints the URL, data paths, and the log and stop commands.
 
 Open <http://localhost:3000> and start adding music. The health endpoint is `/healthz`.
 
-Running Compose directly works too, but pass the server timezone explicitly:
+Running Compose directly works too. Create the data directory first so the container can write to it, and pass the server timezone explicitly:
 
 ```sh
+mkdir -p data
 TZ=Europe/Vienna docker compose up -d
 ```
 
@@ -78,19 +80,26 @@ docker compose down              # stop, keep data
 docker inspect --format '{{.State.Health.Status}}' crate
 ```
 
-Music files, cover art and the database live in `./data` in the repository, bind-mounted to `/data`. The directory is created by `setup.sh` and is not tracked by git; its contents survive every rebuild. Back it up with:
+Music files, cover art and the database live in `./data` in the repository, bind-mounted to `/data`. The directory is created by `setup.sh` and is not tracked by git; its contents survive every rebuild. Stop the container first so the SQLite database and its WAL files are consistent, then back up:
 
 ```sh
+docker compose down
 tar czf crate-backup.tar.gz -C data .
+docker compose up -d
 ```
 
-Deployments that used the old named volume `crate_crate-data` need a one-time copy:
+Deployments that used the old named volume `crate_crate-data` migrate automatically: when `./data` is still empty, `setup.sh` copies the volume into it before the container starts and fixes ownership to `CRATE_UID`/`CRATE_GID`. The volume is mounted read-only and is never modified or removed. The manual equivalent, run from the repository root with the stack stopped, is:
 
 ```sh
-docker run --rm -v crate_crate-data:/old -v "$PWD/data:/new" alpine sh -c 'cp -a /old/. /new/'
+mkdir -p data
+docker run --rm \
+  -v crate_crate-data:/old:ro \
+  -v "$PWD/data:/new" \
+  -e TARGET_UID="$(id -u)" -e TARGET_GID="$(id -g)" \
+  alpine:3 sh -c 'cp -a /old/. /new/ && chown -R "$TARGET_UID:$TARGET_GID" /new'
 ```
 
-The container runs as the host user (`CRATE_UID`/`CRATE_GID`) so bind-mounted files stay editable, with a read-only root filesystem; only `/data` and a small `/tmp` tmpfs are writable. Logs are rotated at 10 MB across three files.
+`setup.sh` runs the container as the host user (`CRATE_UID`/`CRATE_GID`) so bind-mounted files stay editable; a direct `docker compose up` falls back to UID/GID 1000. The root filesystem is read-only, and only `/data` and a small `/tmp` tmpfs are writable. Logs are rotated at 10 MB across three files.
 
 **Exposure:** the port is published on `0.0.0.0` by default and Crate has no authentication, so any machine that can reach it can read and upload music. Use `CRATE_BIND=127.0.0.1` for a local-only instance, or put it behind HTTPS and set `COOKIE_SECURE=1`.
 
