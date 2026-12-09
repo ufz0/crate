@@ -1,9 +1,35 @@
-node_modules
-data
-test
+# Build context: keep package.json, package-lock.json, src, views, public.
 .git
+.github
 .gitignore
+
+# Runtime data and secrets must never enter the build context.
 .env
+.env.*
+data
+config
+secrets
+*.pem
+*.key
+
+# Build output, tests and local tooling.
+node_modules
+coverage
+coverage.*
 *.log
+*.part
+*.tmp
+*.backup-*
+
+# Local editor and OS files.
+.vscode
+.idea
 .DS_Store
+
+# Not needed in the image.
 README.md
+AGENTS.md
+setup.sh
+docker-compose.yml
+.env.example
+test

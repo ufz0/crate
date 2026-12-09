@@ -1,0 +1,74 @@
+# Crate runs as one Compose project for one application.
+# Fixed names: project, image, container and service are all `crate`.
+# Run ./setup.sh for the full no-cache rebuild; plain `docker compose up` works too.
+
+name: crate
+
+services:
+  crate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: crate:latest
+    container_name: crate
+    restart: unless-stopped
+    init: true
+
+    # Host UID/GID keep bind-mounted music editable. setup.sh exports them;
+    # these defaults match the unprivileged node user in the image.
+    user: "${CRATE_UID:-1000}:${CRATE_GID:-1000}"
+
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      HOST: 0.0.0.0
+      DATA_DIR: /data
+      TZ: "${TZ:-UTC}"
+      MAX_UPLOAD_MB: "${MAX_UPLOAD_MB:-1024}"
+      MAX_FILES_PER_UPLOAD: "${MAX_FILES_PER_UPLOAD:-150}"
+      UPLOAD_CHUNK_MB: "${UPLOAD_CHUNK_MB:-40}"
+      PAGE_SIZE: "${PAGE_SIZE:-10}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-0}"
+
+    ports:
+      # 0.0.0.0 is the homelab default. Crate has no authentication, so the
+      # library is reachable from other machines on the network. Use
+      # CRATE_BIND=127.0.0.1 when it should stay local only.
+      - "${CRATE_BIND:-0.0.0.0}:${CRATE_PORT:-3000}:3000"
+
+    # Application state lives in the repository directory, not a named volume.
+    # setup.sh creates ./data; the contents survive every rebuild.
+    volumes:
+      - ./data:/data
+
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/healthz').then((r) => { if (!r.ok) process.exit(1); }).catch(() => process.exit(1));"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+    security_opt:
+      - no-new-privileges:true
+
+    cap_drop:
+      - ALL
+
+    # Kept from the existing setup: Crate only writes its data directory, so the
+    # root filesystem stays read-only with a small tmpfs for temp files.
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+
+    # Background BPM analysis can outlive the default 10 second stop window.
+    stop_grace_period: 15s

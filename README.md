@@ -33,34 +33,40 @@ In the library, hold Shift while clicking a track row to select it. A download b
 
 ### No general delete button
 
-Because there are no accounts, there is no owner who could safely delete an arbitrary file. Crate therefore has no standalone track-delete endpoint. The `/similar` view can merge duplicate recordings; merging keeps the older entry and permanently removes the duplicate file. Hiding a match only suppresses it from Similar and never deletes anything. DJ sets can be deleted without touching the library files. To remove any other track, delete it from the Docker volume (or use the SQLite database directly). Files that are uploaded are public to stream and download.
+Because there are no accounts, there is no owner who could safely delete an arbitrary file. Crate therefore has no standalone track-delete endpoint. The `/similar` view can merge duplicate recordings; merging keeps the older entry and permanently removes the duplicate file. Hiding a match only suppresses it from Similar and never deletes anything. DJ sets can be deleted without touching the library files. To remove any other track, delete it from the `data/` directory (or use the SQLite database directly). Files that are uploaded are public to stream and download.
 
 ## Run it with Docker
 
-Requirements: Docker with Compose v2.
-
-```sh
-docker compose up --build -d
-```
-
-Open <http://localhost:3000> and start adding music.
-
-To rebuild and restart in one step, use the setup script. It detects the host's timezone, removes the existing container, rebuilds the image **without Docker's layer cache**, and force-recreates the container. This takes longer, but guarantees that code changes are included. The named data volume is preserved:
+Requirements: Docker with Compose v2, and `curl` for the health wait.
 
 ```sh
 ./setup.sh
 ```
 
-If you run Compose without the script, pass the server timezone explicitly:
+The setup script works from any current directory and:
+
+1. checks Docker, Compose and `curl`,
+2. exports the host UID/GID, bind address and port,
+3. detects the host timezone,
+4. creates `./data`,
+5. removes any existing container,
+6. rebuilds the image **without Docker's layer cache**,
+7. force-recreates the container and waits up to 60 seconds for the health endpoint,
+8. prints the URL, data paths, and the log and stop commands.
+
+Open <http://localhost:3000> and start adding music. The health endpoint is `/healthz`.
+
+Running Compose directly works too, but pass the server timezone explicitly:
 
 ```sh
 TZ=Europe/Vienna docker compose up -d
 ```
 
-If port 3000 is already in use, choose another host port:
+Another host port, or local-only access:
 
 ```sh
-APP_PORT=4310 ./setup.sh
+CRATE_PORT=4310 ./setup.sh
+CRATE_BIND=127.0.0.1 ./setup.sh
 ```
 
 Useful commands:
@@ -69,25 +75,35 @@ Useful commands:
 docker compose logs -f crate     # follow logs
 docker compose ps                # health and port status
 docker compose down              # stop, keep data
-docker compose down -v           # stop and delete the music volume
+docker inspect --format '{{.State.Health.Status}}' crate
 ```
 
-Music files, cover art and the database live in the named `crate-data` volume mounted at `/data`. Back it up with:
+Music files, cover art and the database live in `./data` in the repository, bind-mounted to `/data`. The directory is created by `setup.sh` and is not tracked by git; its contents survive every rebuild. Back it up with:
 
 ```sh
-docker run --rm -v crate_crate-data:/data -v "$PWD":/backup alpine \
-  tar czf /backup/crate-backup.tar.gz -C /data .
+tar czf crate-backup.tar.gz -C data .
 ```
 
-The container runs as the unprivileged `node` user with a read-only root filesystem; only `/data` and a small `/tmp` tmpfs are writable.
+Deployments that used the old named volume `crate_crate-data` need a one-time copy:
+
+```sh
+docker run --rm -v crate_crate-data:/old -v "$PWD/data:/new" alpine sh -c 'cp -a /old/. /new/'
+```
+
+The container runs as the host user (`CRATE_UID`/`CRATE_GID`) so bind-mounted files stay editable, with a read-only root filesystem; only `/data` and a small `/tmp` tmpfs are writable. Logs are rotated at 10 MB across three files.
+
+**Exposure:** the port is published on `0.0.0.0` by default and Crate has no authentication, so any machine that can reach it can read and upload music. Use `CRATE_BIND=127.0.0.1` for a local-only instance, or put it behind HTTPS and set `COOKIE_SECURE=1`.
+
 
 ## Configuration
 
-All settings are optional environment variables. Put them in a `.env` file next to `compose.yml` or export them before `docker compose up`.
+All settings are optional environment variables. Put them in a `.env` file next to `docker-compose.yml` or export them before running `./setup.sh` or `docker compose up`.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `APP_PORT` | `3000` | Host port published by Compose. |
+| `CRATE_BIND` | `0.0.0.0` | Host address Compose publishes on. Use `127.0.0.1` for local-only access. |
+| `CRATE_PORT` | `3000` | Host port published by Compose. |
+| `CRATE_UID` / `CRATE_GID` | host user, `1000` fallback | User the container runs as, so bind-mounted files stay editable. |
 | `MAX_UPLOAD_MB` | `1024` | Maximum size of one uploaded file, in MB (1 GB by default). |
 | `MAX_FILES_PER_UPLOAD` | `150` | Maximum number of files in one upload selection. |
 | `UPLOAD_CHUNK_MB` | `40` | Files above this size are sent in chunks via `/upload/init`, `/upload/chunk` and `/upload/complete`. Keep this below any proxy/Cloudflare request limit. |
@@ -178,8 +194,10 @@ The tests cover anonymous upload, multi-file uploads, chunked uploads, per-file 
 
 ### Data layout
 
+In Docker the data directory is `./data` in the repository, mounted at `/data`:
+
 ```
-/data
+data/                (mounted as /data)
 ├── crate.db          SQLite database (WAL files alongside it)
 ├── uploads/          original audio files with random names
 ├── covers/           extracted cover art
@@ -188,7 +206,7 @@ The tests cover anonymous upload, multi-file uploads, chunked uploads, per-file 
     └── completed/    short-lived retry markers
 ```
 
-Deleting the volume removes every file. Identical files are detected by SHA-256 and link back to the existing track instead of being stored twice.
+Deleting the data directory removes every file. Identical files are detected by SHA-256 and link back to the existing track instead of being stored twice.
 
 ### Upgrading from the account-based version
 
@@ -200,7 +218,7 @@ Crate v2 migrates an existing v1 database automatically on startup:
 
 ## Known limitations
 
-- No delete endpoint or moderation UI; remove files from the data volume.
+- No delete endpoint or moderation UI; remove files from the data directory.
 - Embedded BPM is used first. If it is missing, the first 90 seconds are analyzed in the background; files under 10 seconds or undecodable files show `—` unless a manual BPM is set. Half/double-time detections are normalized to 70–180 BPM.
 - Similarity uses the first 60 seconds and flags strongly similar recordings, not covers or remixes. Files under ~0.8 seconds are not fingerprinted. Full pair rebuilding is O(n²), but only runs after a backfill of old tracks; uploads update pairs incrementally.
 - Merging is permanent and has no undo: the duplicate row, its audio file and any untransferred cover are deleted. "Merge all" only touches pairs at 100% similarity; single merges can be applied to any pair shown on `/similar`.
@@ -208,4 +226,4 @@ Crate v2 migrates an existing v1 database automatically on startup:
 - Every file is public to stream and download; do not use this for private material.
 - Preview support depends on the browser's audio codecs. MP3 and WAV are widely supported; FLAC, OGG, M4A and WMA vary.
 - Upload size and disk space are bounded only by configuration and the host.
-- Files are served from local disk, so run a single app instance against one volume.
+- Files are served from local disk, so run a single app instance against one data directory.
