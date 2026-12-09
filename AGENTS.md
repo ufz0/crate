@@ -54,6 +54,5 @@
 
 ## Git and data safety
 
-- Normal changes belong on `dev`. Do not push or merge `main` unless explicitly asked.
 - Never run `docker compose down -v`, remove the `crate_crate-data` volume, or delete files under `DATA_DIR` without explicit permission.
 - Remote: `https://github.com/ufz0/crate.git`.

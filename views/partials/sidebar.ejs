@@ -25,13 +25,13 @@
       <%- include('icons', { name: 'library' }) %>
       <span class="nav-label">Library</span>
     </a>
-    <a class="nav-item <%= setsActive ? 'is-active' : '' %>" href="/sets"<%= setsActive ? ' aria-current="page"' : '' %>>
-      <%- include('icons', { name: 'sets' }) %>
-      <span class="nav-label">Sets</span>
-    </a>
     <a class="nav-item <%= uploadActive ? 'is-active' : '' %>" href="/upload"<%= uploadActive ? ' aria-current="page"' : '' %>>
       <%- include('icons', { name: 'upload' }) %>
       <span class="nav-label">Upload</span>
+    </a>
+    <a class="nav-item <%= setsActive ? 'is-active' : '' %>" href="/sets"<%= setsActive ? ' aria-current="page"' : '' %>>
+      <%- include('icons', { name: 'sets' }) %>
+      <span class="nav-label">Sets</span>
     </a>
     <a class="nav-item <%= similarActive ? 'is-active' : '' %>" href="/similar"<%= similarActive ? ' aria-current="page"' : '' %>>
       <%- include('icons', { name: 'similar' }) %>
